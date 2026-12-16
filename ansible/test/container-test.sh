@@ -43,7 +43,8 @@ ct 'd=/opt/rmx-vps/services/caddy/data/data/caddy/certificates/test/mqtt.rmx.lt 
 	openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=mqtt.rmx.lt -keyout $d/mqtt.rmx.lt.key -out $d/mqtt.rmx.lt.crt 2>/dev/null'
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
-play() { ct "cd /opt/rmx-vps/ansible && ansible-playbook site.yml --skip-tags smoke -e direct_acme_server=$ACME $*"; }
+# LEGO_TLS_SKIP_VERIFY: nothing trusts Pebble's own certificate.
+play() { ct "cd /opt/rmx-vps/ansible && LEGO_TLS_SKIP_VERIFY=true ansible-playbook site.yml --skip-tags smoke -e direct_acme_server=$ACME $*"; }
 ACME='' # the Pebble address, known after the docker role
 
 # The real image may not exist yet (or the runner has no registry access), so the
@@ -74,8 +75,7 @@ CMD ["sleep", "infinity"]
 STUB
 ct 'docker build -q -t ghcr.io/rmx-lt/rmx-server-app:production /tmp/stub >/dev/null'
 
-# Pebble's own certificate is not trusted, so the playbook gets no certificate from it and must
-# still build the rest. The test then runs the script by hand without that check.
+# Pebble asks our DNS server on the published port, like Let's Encrypt does.
 IP=$(ct "ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p'")
 ct "docker run -d --name pebble -e PEBBLE_VA_NOSLEEP=1 -e PEBBLE_WFE_NONCEREJECT=0 ghcr.io/letsencrypt/pebble:2.10.3 \
 	-config test/config/pebble-config.json -dnsserver $IP:53 >/dev/null"
@@ -100,20 +100,18 @@ for query in "example.com A" "rmx.lt A" ". NS" "direct.rmx.lt AXFR"; do
 	answer=$(ct "dig +norecurse @$IP $query")
 	grep -Eq 'status: REFUSED|Transfer failed' <<<"$answer" || fail "answered $query: $answer"
 done
-# The stub image has a shell, so this is what the app sees. No certificate yet: it runs anyway.
-cert=services/dns/data/certs/mower-01
-as_app() { ct "cd /opt/rmx-vps/services && docker compose exec -T -u 65532:65532 app $*"; }
-[[ -z $(as_app ls /direct-certs) ]] || fail "run 1 installed a certificate"
 
-echo "== certificate: first one, not due, forced renewal, ACME server down"
+echo "== certificate: from run 1, not due, forced renewal, ACME server down"
+cert=services/dns/data/certs/mower-01
 pair() { ct "cd /opt/rmx-vps/$cert && sha256sum fullchain.pem privkey.pem"; }
 cert_run() { ct "LEGO_TLS_SKIP_VERIFY=true rmx-direct-cert $*"; }
-cert_run || fail "no first certificate"
-first=$(pair)
+first=$(pair) || fail "run 1 got no certificate"
 ct "cd /opt/rmx-vps/$cert && openssl x509 -in fullchain.pem -noout -checkhost $name | grep -q 'does match' &&
 	openssl pkey -in privkey.pem -noout -text | grep -q prime256v1 &&
 	[[ \$(grep -c BEGIN fullchain.pem) -ge 2 ]]" || fail "wrong certificate"
-as_app cat /direct-certs/mower-01/fullchain.pem /direct-certs/mower-01/privkey.pem >/dev/null || fail "the app can't read it"
+# The stub image has a shell, so this is what the app sees.
+ct "cd /opt/rmx-vps/services && docker compose exec -T -u 65532:65532 app \
+	sh -c 'cat \$DIRECT_CERT_DIR/mower-01/fullchain.pem \$DIRECT_CERT_DIR/mower-01/privkey.pem'" >/dev/null || fail "the app can't read it"
 if ct "sudo -u rmx cat /opt/rmx-vps/$cert/privkey.pem" >/dev/null 2>&1; then fail "another user can read the key"; fi
 [[ -z $(ct "dig +short @$IP TXT _acme-challenge.$name") ]] || fail "the TXT record is still there"
 cert_run || fail "a run with nothing due failed"

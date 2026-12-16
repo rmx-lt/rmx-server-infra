@@ -17,12 +17,5 @@
   retries: 2
   delay: 15
   changed_when: direct_cert.stdout is search('Wrote the zone|Installed new certificate')
-  failed_when: false
+  ignore_errors: true  # shows the error of lego and carries on
   when: not ansible_check_mode
-
-- name: No new certificate
-  ansible.builtin.debug:
-    msg: >-
-      {{ direct_cert.stderr_lines | default([]) | select('search', 'ERR|error|No new') | list }}
-      Try again with `sudo rmx-direct-cert`.
-  when: direct_cert.rc | default(0) != 0

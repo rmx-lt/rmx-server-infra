@@ -444,7 +444,7 @@ The app controls a mower over the mower's own Wi-Fi, through the encrypted link 
 3. lego renews when one third of the lifetime is left, or earlier if Let's Encrypt asks for it. Every renewal makes a new key.
 4. The script makes sure that certificate and key fit, then replaces both files in `dns/data/certs/<mower>/`: `fullchain.pem` and `privkey.pem`, mode `0400`, owner uid 65532 (the app). Only the app container mounts that folder. CoreDNS runs as uid 65533, because the uid of its image is also 65532.
 
-`rmx-direct-cert.timer` runs the script twice a day (04:50 and 16:50 UTC, up to 30 min later), and the playbook runs it too. If Let's Encrypt does not answer, the installed certificate stays and the playbook carries on. The smoke test of the playbook fails if a name does not resolve, or if a certificate is not valid for 14 more days.
+`rmx-direct-cert.timer` runs the script twice a day (04:50 and 16:50 UTC, up to 30 min later), and the playbook runs it too. If Let's Encrypt does not answer, the installed certificate stays, and the playbook shows the error and carries on. The smoke test of the playbook fails if a name does not resolve, or if a certificate is not valid for 14 more days.
 
 ```bash
 sudo rmx-direct-cert                  # get or renew what is due

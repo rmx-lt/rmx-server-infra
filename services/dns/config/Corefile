@@ -9,4 +9,6 @@ direct.rmx.lt {
 	any
 	minimal
 	errors
+	# Read a changed Corefile without a restart (within 45 seconds).
+	reload
 }
