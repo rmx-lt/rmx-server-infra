@@ -1,0 +1,12 @@
+# The only zone. CoreDNS answers REFUSED for every other name, and it forwards
+# nothing, so this is no open resolver.
+direct.rmx.lt {
+	file /zone/direct.rmx.lt.zone {
+		reload 2s
+		reload_by_mtime
+	}
+	# Small answers, so the server is useless for amplification attacks.
+	any
+	minimal
+	errors
+}

@@ -3,7 +3,8 @@
 # (systemd + Docker inside), then check that a second run changes nothing and
 # that --check sees a manual change. Needs Docker with --privileged.
 #   ansible/test/container-test.sh
-# Not covered: the smoke test and Let's Encrypt (no DNS in a container), the swapfile, a real reboot.
+# The DNS server and the certificates of the mowers run against Pebble, a local ACME server.
+# Not covered: the smoke test and Let's Encrypt (no public DNS in a container), the swapfile, a real reboot.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -41,7 +42,9 @@ ct 'rm -f /etc/apt/apt.conf.d/docker-clean; apt-get update -qq; apt-cache policy
 ct 'd=/opt/rmx-vps/services/caddy/data/data/caddy/certificates/test/mqtt.rmx.lt && mkdir -p $d &&
 	openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=mqtt.rmx.lt -keyout $d/mqtt.rmx.lt.key -out $d/mqtt.rmx.lt.crt 2>/dev/null'
 
-play() { ct "cd /opt/rmx-vps/ansible && ansible-playbook site.yml --skip-tags smoke $*"; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
+play() { ct "cd /opt/rmx-vps/ansible && ansible-playbook site.yml --skip-tags smoke -e direct_acme_server=$ACME $*"; }
+ACME='' # the Pebble address, known after the docker role
 
 # The real image may not exist yet (or the runner has no registry access), so the
 # test gives Compose a local stand-in under the same name: Compose pulls only
@@ -71,6 +74,13 @@ CMD ["sleep", "infinity"]
 STUB
 ct 'docker build -q -t ghcr.io/rmx-lt/rmx-server-app:production /tmp/stub >/dev/null'
 
+# Pebble's own certificate is not trusted, so the playbook gets no certificate from it and must
+# still build the rest. The test then runs the script by hand without that check.
+IP=$(ct "ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p'")
+ct "docker run -d --name pebble -e PEBBLE_VA_NOSLEEP=1 -e PEBBLE_WFE_NONCEREJECT=0 ghcr.io/letsencrypt/pebble:2.10.3 \
+	-config test/config/pebble-config.json -dnsserver $IP:53 >/dev/null"
+ACME=https://$(ct "docker inspect -f '{{.NetworkSettings.Networks.bridge.IPAddress}}' pebble"):14000/dir
+
 echo "== run 1: from empty"
 if ! play >"$LOG" 2>&1; then
 	grep -B1 -A14 -E '^(fatal|failed):' "$LOG" | head -80 || true
@@ -80,11 +90,47 @@ if ! play >"$LOG" 2>&1; then
 	exit 1
 fi
 tail -30 "$LOG"
+
+echo "== DNS: the zone over UDP and TCP, and nothing else"
+name=mower-01.direct.rmx.lt
+for proto in +notcp +tcp; do
+	[[ $(ct "dig +short $proto @$IP $name") == 192.168.4.1 ]] || fail "no address for $name ($proto)"
+done
+for query in "example.com A" "rmx.lt A" ". NS" "direct.rmx.lt AXFR"; do
+	answer=$(ct "dig +norecurse @$IP $query")
+	grep -Eq 'status: REFUSED|Transfer failed' <<<"$answer" || fail "answered $query: $answer"
+done
+# The stub image has a shell, so this is what the app sees. No certificate yet: it runs anyway.
+cert=services/dns/data/certs/mower-01
+as_app() { ct "cd /opt/rmx-vps/services && docker compose exec -T -u 65532:65532 app $*"; }
+[[ -z $(as_app ls /direct-certs) ]] || fail "run 1 installed a certificate"
+
+echo "== certificate: first one, not due, forced renewal, ACME server down"
+pair() { ct "cd /opt/rmx-vps/$cert && sha256sum fullchain.pem privkey.pem"; }
+cert_run() { ct "LEGO_TLS_SKIP_VERIFY=true rmx-direct-cert $*"; }
+cert_run || fail "no first certificate"
+first=$(pair)
+ct "cd /opt/rmx-vps/$cert && openssl x509 -in fullchain.pem -noout -checkhost $name | grep -q 'does match' &&
+	openssl pkey -in privkey.pem -noout -text | grep -q prime256v1 &&
+	[[ \$(grep -c BEGIN fullchain.pem) -ge 2 ]]" || fail "wrong certificate"
+as_app cat /direct-certs/mower-01/fullchain.pem /direct-certs/mower-01/privkey.pem >/dev/null || fail "the app can't read it"
+if ct "sudo -u rmx cat /opt/rmx-vps/$cert/privkey.pem" >/dev/null 2>&1; then fail "another user can read the key"; fi
+[[ -z $(ct "dig +short @$IP TXT _acme-challenge.$name") ]] || fail "the TXT record is still there"
+cert_run || fail "a run with nothing due failed"
+[[ $(pair) == "$first" ]] || fail "renewed a certificate that is not due"
+cert_run --renew-force || fail "forced renewal failed"
+renewed=$(pair)
+[[ $(sort -u <<<"$first"$'\n'"$renewed" | wc -l) == 4 ]] || fail "the forced renewal did not replace both files"
+ct 'docker stop pebble >/dev/null'
+if cert_run --renew-force; then fail "a renewal without an ACME server succeeded"; fi
+[[ $(pair) == "$renewed" ]] || fail "a failed renewal changed the installed certificate"
+
+# The ACME server is still down here: the playbook must not mind.
 echo "== run 2: must change nothing"
 second=$(play | tee /dev/stderr)
-grep -Eq 'changed=0 .*failed=0' <<<"$second" || { echo "FAIL: second run changed something" >&2; exit 1; }
+grep -Eq 'changed=0 .*failed=0' <<<"$second" || fail "second run changed something"
 echo "== --check after a manual change must report it"
 ct "sed -i 's/^X11Forwarding no/X11Forwarding yes/' /etc/ssh/sshd_config.d/00-rmx.conf"
 third=$(play --check --diff | tee /dev/stderr)
-grep -q 'X11Forwarding' <<<"$third" || { echo "FAIL: --check did not see the manual change" >&2; exit 1; }
+grep -q 'X11Forwarding' <<<"$third" || fail "--check did not see the manual change"
 echo "OK: built from empty, idempotent, drift visible"

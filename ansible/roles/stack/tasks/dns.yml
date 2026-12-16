@@ -1,0 +1,53 @@
+# The server-only files of the DNS server and the certificates of the mowers
+# (wiki Server-Infra §10 "Mower names and certificates").
+
+- name: DNS folders
+  ansible.builtin.file:
+    path: "{{ services_dir }}/dns/data/{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "", owner: root, mode: "0755" }
+    - { path: zone, owner: root, mode: "0755" }
+    - { path: lego, owner: root, mode: "0700" }
+    - { path: certs, owner: "65532", mode: "0500" }  # the app's uid; it sees only this folder
+
+# Read by Compose (DNS_BIND_IP) and by rmx-direct-cert. No secrets.
+- name: DNS env file
+  ansible.builtin.copy:
+    dest: "{{ services_dir }}/dns/.env"
+    content: |
+      # Managed by ansible (group_vars/all/vars.yml).
+      DNS_BIND_IP={{ ansible_facts['default_ipv4']['address'] }}
+      DIRECT_MOWERS="{{ direct_mowers | join(' ') }}"
+      ACME_SERVER={{ direct_acme_server }}
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0644"
+
+- name: Direct-cert script
+  ansible.builtin.copy:
+    src: "{{ services_dir }}/dns/cert/rmx-direct-cert.sh"
+    remote_src: true
+    dest: /usr/local/sbin/rmx-direct-cert
+    mode: "0755"
+
+- name: Direct-cert units
+  ansible.builtin.copy:
+    src: "{{ services_dir }}/dns/cert/{{ item }}"
+    remote_src: true
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop: [rmx-direct-cert.service, rmx-direct-cert.timer]
+  register: direct_cert_units
+
+- name: Direct-cert twice a day
+  ansible.builtin.systemd_service:
+    name: rmx-direct-cert.timer
+    state: started
+    enabled: true
+    daemon_reload: "{{ direct_cert_units.changed }}"
+  # In --check the units aren't written yet, so systemd can't find them (#43).
+  when: not (ansible_check_mode and direct_cert_units.changed)

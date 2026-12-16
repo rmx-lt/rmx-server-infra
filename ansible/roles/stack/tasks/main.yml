@@ -1,4 +1,4 @@
-# The Docker Compose stack in services/ (Caddy, Mosquitto, the app and its database), its
+# The Docker Compose stack in services/ (Caddy, Mosquitto, DNS, the app and its database), its
 # server-only files written from the vault, and the host helpers it needs.
 
 - name: Repo
@@ -9,6 +9,9 @@
 
 - name: Mosquitto files
   ansible.builtin.import_tasks: mosquitto.yml
+
+- name: DNS files
+  ansible.builtin.import_tasks: dns.yml
 
 - name: App files
   ansible.builtin.import_tasks: app.yml
@@ -62,6 +65,11 @@
 
 - name: Certificate for Mosquitto
   ansible.builtin.import_tasks: mqtt-cert.yml
+
+# After the DNS server, which answers Let's Encrypt, and before the app, which
+# works without a certificate too.
+- name: Certificates of the mowers
+  ansible.builtin.import_tasks: direct-cert.yml
 
 - name: Start the rest of the stack
   ansible.builtin.command: docker compose up -d

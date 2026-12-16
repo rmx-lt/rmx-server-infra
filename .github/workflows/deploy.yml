@@ -84,3 +84,8 @@ jobs:
           curl -fsS --retry 6 --retry-delay 5 -o /dev/null https://rmx.lt/
           curl -fsS --retry 6 --retry-delay 5 https://app.rmx.lt/health | grep -q '"status":"ok"'
           echo | openssl s_client -connect mqtt.rmx.lt:8883 -servername mqtt.rmx.lt -verify_return_error -brief 2>&1 | grep -q 'Verification: OK'
+          # Our DNS server over UDP and TCP, then a public resolver (it can keep an old failure for a while).
+          for how in "@$SERVER" "@$SERVER +tcp" @1.1.1.1; do
+            timeout 90 bash -c "until dig +short $how mower-01.direct.rmx.lt | grep -qx 192.168.4.1; do sleep 5; done" ||
+              { echo "::error::mower-01.direct.rmx.lt: no answer ($how)"; exit 1; }
+          done
