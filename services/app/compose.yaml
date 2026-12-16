@@ -80,7 +80,7 @@ services:
       # and /firmware/autopilot, sent over MQTT. Unset would mean the app serves
       # none.
       FIRMWARE_DIR: /firmware
-      # The NTRIP caster the app tells the gateways to use, from app/.env (set
+      # The NTRIP caster the app tells the mowers to use, from app/.env (set
       # by hand, not in the vault). Empty = none: the app starts either way, but wants all of
       # host, mountpoint, user and password, or none. Empty port = 2101.
       NTRIP_HOST: ${NTRIP_HOST:-}
