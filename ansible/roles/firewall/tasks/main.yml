@@ -14,7 +14,7 @@
   notify: Reload ufw
 
 - name: Open the public ports
-  ansible.builtin.command: ufw allow {{ item.port }}/tcp comment '{{ item.comment }}'
+  ansible.builtin.command: ufw allow {{ item.port }}/{{ item.proto | default('tcp') }} comment '{{ item.comment }}'
   loop: "{{ public_ports }}"
   register: ufw_allow
   changed_when: "'Skipping' not in ufw_allow.stdout"
@@ -32,7 +32,8 @@
   ansible.builtin.command: "ufw --force delete {{ item | regex_replace('^ufw ', '') }}"
   loop: "{{ ufw_added.stdout_lines | select('match', '^ufw ') | reject('match', wanted) | list }}"
   vars:
-    wanted: "^ufw allow ({{ public_ports | map(attribute='port') | join('|') }})/tcp( |$)"
+    wanted: >-
+      ^ufw allow ({% for p in public_ports %}{{ p.port }}/{{ p.proto | default('tcp') }}{{ '' if loop.last else '|' }}{% endfor %})( |$)
   changed_when: true
 
 - name: Is ufw on

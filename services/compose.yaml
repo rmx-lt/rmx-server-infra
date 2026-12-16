@@ -20,11 +20,15 @@ include:
   # it sits next to the included file. Without it, only app and db fail
   # to start.
   - app/compose.yaml
+  - dns/compose.yaml
 
 networks:
   # Public-facing services: Caddy, Mosquitto, app
   edge:
     name: rmx_edge
+  # The public DNS server, alone: it needs no other service.
+  dns:
+    name: rmx_dns
   # Private: app <-> database. "internal" = no route to the internet.
   backend:
     name: rmx_backend

@@ -9,8 +9,8 @@
 | Admin user | `rmx` (sudo, no password; in group `docker`) |
 | Admin PC | Windows 11, PowerShell, OpenSSH client |
 | Setup date | 2026-10-14 (times in UTC) |
-| Domain | `rmx.lt` (`@` A → this IP; `app`, `mqtt`, `www` CNAME → `rmx.lt.`) |
-| Public ports | 22 (SSH), 80 + 443 (Caddy), 8883 (MQTT over TLS, password logins), 8884 (MQTT over TLS, device certificates). See [§10](#10-docker--services) |
+| Domain | `rmx.lt` (`@` A → this IP; `app`, `mqtt`, `www` CNAME → `rmx.lt.`; `direct` NS → `rmx.lt.`, see [Mower names and certificates](#mower-names-and-certificates-directrmxlt)) |
+| Public ports | 22 (SSH), 80 + 443 (Caddy), 8883 (MQTT over TLS, password logins), 8884 (MQTT over TLS, device certificates), 53 TCP + UDP (DNS for `direct.rmx.lt`). See [§10](#10-docker--services) |
 
 **This page** describes the current state; history lives in git and the PRs of [rmx-server-infra](https://github.com/rmx-lt/rmx-server-infra). The [rmx-server-infra repo](https://github.com/rmx-lt/rmx-server-infra) holds the config and code. [`config/`](https://github.com/rmx-lt/rmx-server-infra/tree/development/config) holds copies of the server's config files, pulled with the commands in [§9](#9-updating-this-repo). [`services/`](https://github.com/rmx-lt/rmx-server-infra/tree/development/services) holds the Docker Compose stack, run from the server clone (see [§10](#10-docker--services)).
 
@@ -119,10 +119,12 @@ Default: deny (incoming), allow (outgoing), disabled (routed)
 443/tcp                 ALLOW IN    Anywhere        # HTTPS (Caddy)
 8883/tcp                ALLOW IN    Anywhere        # MQTT over TLS (Mosquitto)
 8884/tcp                ALLOW IN    Anywhere        # MQTT over TLS, device certificates (Mosquitto)
-(+ the same four for v6)
+53/tcp                  ALLOW IN    Anywhere        # DNS, zone direct.rmx.lt (CoreDNS)
+53/udp                  ALLOW IN    Anywhere        # DNS, zone direct.rmx.lt (CoreDNS)
+(+ the same six for v6)
 ```
 
-Opening another port: `sudo ufw allow PORT/tcp comment "what it is"`.
+Opening another port: add it to `public_ports` in `ansible/group_vars/all/vars.yml` (`proto: udp` for UDP). The playbook removes every rule that is not in that list.
 
 > ⚠️ **ufw does not protect Docker ports.** A port published by a container is reachable from the internet even without a ufw rule. See [§10](#10-docker--services).
 
@@ -275,6 +277,12 @@ services/
 │   ├── cert-sync/        # host script + systemd timer: Caddy's cert -> Mosquitto
 │   ├── tests/mqtt-tests.ps1  # test suite, run from the Windows PC
 │   └── data/             # (server only, gitignored) logins, cert copy, persistence
+├── dns/
+│   ├── compose.yaml      # CoreDNS container
+│   ├── config/Corefile   # the one zone it answers
+│   ├── cert/             # host script + systemd timer: zone file, certificates of the mowers
+│   ├── .env              # (server only, gitignored) written by Ansible: address, mowers, ACME server. No secrets
+│   └── data/             # (server only, gitignored) zone file, ACME account, certificates and keys
 └── app/                  # rmx-server-app, always on
     ├── compose.yaml      # db (TimescaleDB) + app (GHCR image)
     ├── .env.example      # template for .env (server only: passwords, NTRIP settings, APP_TAG the deployed image)
@@ -291,6 +299,7 @@ services/
 | Network | Docker name | Members | Notes |
 |---|---|---|---|
 | `edge` | `rmx_edge` | Caddy, Mosquitto, app | Normal bridge with internet access |
+| `dns` | `rmx_dns` | CoreDNS | The public DNS server, alone |
 | `backend` | `rmx_backend` | app, db | `internal: true`: no internet access. Created when the first service uses it |
 
 ### Public ports
@@ -302,6 +311,7 @@ services/
 | 443/tcp | Caddy | ✅ | HTTPS (HTTP/1.1 + HTTP/2). HTTP/3 is turned off, so 443/udp stays closed |
 | 8883/tcp | Mosquitto | ✅ | MQTT over TLS (`mqtt.rmx.lt`), password login |
 | 8884/tcp | Mosquitto | ✅ | MQTT over TLS (`mqtt.rmx.lt`), device client certificate |
+| 53/tcp, 53/udp | CoreDNS | ✅ | DNS for the zone `direct.rmx.lt`, IPv4 only. Every other name gets `REFUSED` |
 
 Not public (reachable only by containers on `rmx_edge`): Mosquitto's plain MQTT **1883** (`mosquitto:1883`, the app); the app's **8080** (only via Caddy at `https://app.rmx.lt/`). The database's 5432 is on `rmx_backend` only.
 
@@ -419,6 +429,35 @@ powershell -ExecutionPolicy Bypass -File services\mosquitto\tests\mqtt-tests.ps1
 
 All 12 tests passed on 2026-10-15, and again on 2026-10-18 after the WebSocket listener was added (in both Windows PowerShell 5.1 and PowerShell 7).
 
+### Mower names and certificates (direct.rmx.lt)
+
+The app controls a mower over the mower's own Wi-Fi, through the encrypted link `wss://<mower>.direct.rmx.lt/link` ([Mower-Protocol](Mower-Protocol) §17). The server keeps the public name and its certificate. The list of mowers is `direct_mowers` in `ansible/group_vars/all/vars.yml`. To add a mower, add its name there and deploy.
+
+**DNS server.** The container `dns` (`coredns/coredns`, `mem_limit 64m`) answers the zone `direct.rmx.lt` and nothing else. Every mower has the address `192.168.4.1`. Other names get `REFUSED`, there is no recursion and no zone transfer, and answers are small, so the server is not useful for attacks on others. The port is bound to the server's public IPv4 address, because `systemd-resolved` holds port 53 on `127.0.0.53`. The zone has a CAA record: only Let's Encrypt can issue certificates for these names. `rmx.lt` itself has no CAA record.
+
+> ⚠️ **The panel of the DNS host shows this record the wrong way round.** The zone is delegated with `direct.rmx.lt NS rmx.lt`. The panel swaps name and value of an `NS` record: the row shows name `rmx.lt.` and value `direct`. The name servers publish it correctly. Do not correct the row.
+
+**Certificates.** The host script `/usr/local/sbin/rmx-direct-cert` (source: [`dns/cert/`](https://github.com/rmx-lt/rmx-server-infra/tree/development/services/dns/cert)) does all the work:
+
+1. It writes the zone file from the list of mowers.
+2. It runs [lego](https://go-acme.github.io/lego/) in a container that ends after the run. lego gets an ECDSA P-256 certificate from Let's Encrypt with the DNS-01 challenge, because Let's Encrypt cannot reach a mower. `acme-hook.sh` puts the TXT record into the zone file, and CoreDNS reads the file again within 2 seconds.
+3. lego renews when one third of the lifetime is left, or earlier if Let's Encrypt asks for it. Every renewal makes a new key.
+4. The script makes sure that certificate and key fit, then replaces both files in `dns/data/certs/<mower>/`: `fullchain.pem` and `privkey.pem`, mode `0400`, owner uid 65532 (the app). Only the app container mounts that folder. CoreDNS runs as uid 65533, because the uid of its image is also 65532.
+
+`rmx-direct-cert.timer` runs the script twice a day (04:50 and 16:50 UTC, up to 30 min later), and the playbook runs it too. If Let's Encrypt does not answer, the installed certificate stays, and the playbook shows the error and carries on. The smoke test of the playbook fails if a name does not resolve, or if a certificate is not valid for 14 more days.
+
+```bash
+sudo rmx-direct-cert                  # get or renew what is due
+sudo rmx-direct-cert --renew-force    # renew every certificate now (Let's Encrypt allows 5 a week for one name)
+sudo rmx-direct-cert --staging        # try the whole way with the staging server, install nothing
+sudo journalctl -u rmx-direct-cert    # what the timer did
+sudo openssl x509 -in /opt/rmx-vps/services/dns/data/certs/mower-01/fullchain.pem -noout -dates
+```
+
+From the PC: `nslookup mower-01.direct.rmx.lt 1.1.1.1` gives `192.168.4.1`.
+
+The ACME account and lego's copies of the keys are in `dns/data/lego/` (root, `0700`). The keys are in the backup before each deploy, which is encrypted. `rmx-ci restore` does not put them back: a rebuilt server gets new certificates by itself.
+
 ### Everyday commands (on the server)
 
 ```bash
@@ -447,7 +486,7 @@ Check the certificates from the PC: `curl.exe -vI https://rmx.lt` (Windows curl 
 | Container | Image | Networks | Memory | Notes |
 |---|---|---|---|---|
 | `db` | `timescale/timescaledb:2.30.2-pg17` | `rmx_backend` | `mem_limit 256m` (~60 MB used) | No ports. User and database `app`. Tuned small: `shared_buffers=32MB`, `work_mem=2MB`, `max_connections=20`, no parallel workers, `timescaledb.max_background_workers=3`, `timescaledb.telemetry_level=off`. Data in `app/data/db/` |
-| `app` | `ghcr.io/rmx-lt/rmx-server-app:${APP_TAG}` | `rmx_edge` + `rmx_backend` | `mem_limit 64m` | No ports; Caddy proxies to `app:8080`. Health check every 5 s (`/app/rmx-server healthcheck`, i.e. `GET /health`). A static Go binary on `distroless/static`, `GOMEMLIMIT=40MiB` inside the 64 MB limit. Environment: `DATABASE_URL`, `MQTT_HOST=mosquitto`, `MQTT_PORT=1883`, `MQTT_USERNAME=app`, `MQTT_PASSWORD`, `ALLOWED_ORIGINS=https://app.rmx.lt`, `LOG_LEVEL=info`, `FIRMWARE_DIR=/firmware`, and `NTRIP_HOST`, `NTRIP_PORT`, `NTRIP_MOUNTPOINT`, `NTRIP_USER`, `NTRIP_PASSWORD` (from `app/.env`, empty = no caster; see [NTRIP settings](#ntrip-settings)). `BIND_ADDR` and `STATIC_DIR` are set in the image; `MQTT_CLIENT_ID`, `MQTT_TOPIC_PREFIX` and `DB_MAX_CONNECTIONS` use the app's defaults |
+| `app` | `ghcr.io/rmx-lt/rmx-server-app:${APP_TAG}` | `rmx_edge` + `rmx_backend` | `mem_limit 64m` | No ports; Caddy proxies to `app:8080`. Health check every 5 s (`/app/rmx-server healthcheck`, i.e. `GET /health`). A static Go binary on `distroless/static`, `GOMEMLIMIT=40MiB` inside the 64 MB limit. Environment: `DATABASE_URL`, `MQTT_HOST=mosquitto`, `MQTT_PORT=1883`, `MQTT_USERNAME=app`, `MQTT_PASSWORD`, `ALLOWED_ORIGINS=https://app.rmx.lt`, `LOG_LEVEL=info`, `FIRMWARE_DIR=/firmware`, `DIRECT_CERT_DIR=/direct-certs` (the [certificates of the mowers](#mower-names-and-certificates-directrmxlt), read-only), and `NTRIP_HOST`, `NTRIP_PORT`, `NTRIP_MOUNTPOINT`, `NTRIP_USER`, `NTRIP_PASSWORD` (from `app/.env`, empty = no caster; see [NTRIP settings](#ntrip-settings)). `BIND_ADDR` and `STATIC_DIR` are set in the image; `MQTT_CLIENT_ID`, `MQTT_TOPIC_PREFIX` and `DB_MAX_CONNECTIONS` use the app's defaults |
 
 > **The app and its database are always on.** Do not stop `app` or `db` unless the owner asks.
 
@@ -558,6 +597,7 @@ Then on the server, replace the key part of the one line in `/home/deploy/.ssh/a
 | Close 8883 | `sudo ufw delete allow 8883/tcp`. Also stop Mosquitto, because Docker keeps the port open without ufw |
 | Close 8884 | `sudo ufw delete allow 8884/tcp`. Also stop Mosquitto, because Docker keeps the port open without ufw |
 | Remove Mosquitto completely | `docker compose rm -sf mosquitto`; `sudo systemctl disable --now rmx-mqtt-cert-sync.timer`; `sudo rm /etc/systemd/system/rmx-mqtt-cert-sync.* /usr/local/sbin/rmx-mqtt-cert-sync && sudo systemctl daemon-reload`; `sudo rm -rf /opt/rmx-vps/services/mosquitto/data` (logins and retained messages are lost); remove the `mqtt.rmx.lt` block from the Caddyfile and the `include` line from `services/compose.yaml` |
+| Close 53 | `docker compose rm -sf dns`, then remove the two lines from `public_ports` and the `include` line from `services/compose.yaml`. The certificates of the mowers are then no longer renewed |
 | Close 80/443 | `sudo ufw delete allow 80/tcp && sudo ufw delete allow 443/tcp`. Also stop Caddy, because Docker keeps the ports open without ufw |
 | Remove the app completely | See [App → Remove](#remove) |
 | Delete Caddy's certificates and state | `sudo rm -rf /opt/rmx-vps/services/caddy/data` (after `down`) |
@@ -567,7 +607,7 @@ Then on the server, replace the key part of the one line in `/home/deploy/.ssh/a
 
 ## 11. Setup as code (Ansible)
 
-[`ansible/`](https://github.com/rmx-lt/rmx-server-infra/tree/development/ansible) describes everything in §3–§10 as code: users, sshd, ufw, fail2ban, swap, unattended security updates, Docker, the Compose stack and its server-only files, cert-sync and the deploy script. Its secrets (SSH host keys, Mosquitto and app passwords, deploy key) are in `ansible/group_vars/all/vault.yml`, encrypted with Ansible Vault.
+[`ansible/`](https://github.com/rmx-lt/rmx-server-infra/tree/development/ansible) describes everything in §3–§10 as code: users, sshd, ufw, fail2ban, swap, unattended security updates, Docker, the Compose stack and its server-only files, cert-sync, the certificates of the mowers and the deploy script. Its secrets (SSH host keys, Mosquitto and app passwords, deploy key) are in `ansible/group_vars/all/vault.yml`, encrypted with Ansible Vault.
 
 ```bash
 # empty Ubuntu 24.04 VPS, as root (provider dashboard terminal):

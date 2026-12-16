@@ -1,0 +1,33 @@
+# CoreDNS: the DNS server of the zone direct.rmx.lt, the names of the mowers on
+# their own Wi-Fi (wiki Server-Infra §10 "Mower names and certificates").
+# Public port 53, UDP and TCP. rmx-direct-cert writes the zone file and gets the
+# certificates with it.
+
+services:
+  dns:
+    image: coredns/coredns:1.15.0
+    restart: unless-stopped
+    command: ["-conf", "/etc/coredns/Corefile"]
+    mem_limit: 64m
+    # The image's own uid, 65532, is also the app's, and that one owns the
+    # private keys of the mowers.
+    user: "65533:65533"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    ports:
+      # The public address only: systemd-resolved holds port 53 on 127.0.0.53.
+      # Ansible writes it to dns/.env. Without that file the port is private,
+      # so `docker compose` still works for the rest of the stack.
+      - "${DNS_BIND_IP:-127.0.0.1}:53:53/udp"
+      - "${DNS_BIND_IP:-127.0.0.1}:53:53/tcp"
+    volumes:
+      # Directories, not files: both files are replaced, not rewritten.
+      - ./config:/etc/coredns:ro
+      - ./data/zone:/zone:ro
+    networks:
+      - dns
+
+networks:
+  dns:
+    name: rmx_dns
