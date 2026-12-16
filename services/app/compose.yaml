@@ -80,7 +80,11 @@ services:
       # and /firmware/autopilot, sent over MQTT. Unset would mean the app serves
       # none.
       FIRMWARE_DIR: /firmware
-      # The NTRIP caster the app tells the gateways to use, from app/.env (set
+      # One folder per mower with fullchain.pem and privkey.pem, the certificate
+      # of <mower>.direct.rmx.lt. The app gives it to the phone, which takes it
+      # to the mower. Empty until the first certificate is there.
+      DIRECT_CERT_DIR: /direct-certs
+      # The NTRIP caster the app tells the mowers to use, from app/.env (set
       # by hand, not in the vault). Empty = none: the app starts either way, but wants all of
       # host, mountpoint, user and password, or none. Empty port = 2101.
       NTRIP_HOST: ${NTRIP_HOST:-}
@@ -92,6 +96,9 @@ services:
       # Relative to this file: services/app/firmware. Read-only. The app runs
       # as uid 65532, so those files must be world-readable.
       - ./firmware:/firmware:ro
+      # Written by rmx-direct-cert, owned by uid 65532. The whole folder: a
+      # renewal replaces the files.
+      - ../dns/data/certs:/direct-certs:ro
     # Same check as the image's HEALTHCHECK (GET /health), but more
     # often, so the deploy script sees "healthy" within seconds.
     healthcheck:

@@ -3,12 +3,8 @@
 #   sudo install -o 1883 -g 1883 -m 0600 config/acl data/auth/acl
 #   docker compose kill -s HUP mosquitto
 #
-# Topics per mower (<id> = the mower's username: the certificate CN on 8884,
-# e.g. mower-01, or the login name on 8883):
-#   mower/<id>/telemetry   mower -> server
-#   mower/<id>/status      mower -> server, retained, also the last-will ("offline")
-#   mower/<id>/cmd         server -> mower (command with ID and expiry)
-#   mower/<id>/cmd/ack     mower -> server
+# Topics: mower/<name>/... (wiki Mower-Protocol §3). <name> = the mower's
+# username: the certificate CN on 8884, e.g. mower-01, or the login name on 8883.
 
 # The backend app: every mower's topics.
 user app
@@ -18,12 +14,6 @@ topic readwrite mower/#
 # so a new mower needs a login only, no change in this file.
 pattern readwrite mower/%u/#
 
-# Shared server topic every login may read (gateway link, wiki Mower-Gateway-
-# Server-Contract): the server's retained online/offline. "status" is
-# therefore not usable as a mower name.
+# Shared server topic every login may read: the server's retained
+# online/offline. "status" is therefore not usable as a mower name.
 pattern read mower/status/server
-
-# rmx-server-app (see wiki Server-Infra §10 "App") logs in as "app" (above).
-# Topics: mower/<client-id>/req (device -> server), mower/<client-id>/res
-# (server -> device), mower/status/server (retained).
-# The ESP32 gateway mower-01 logs in with its client certificate on 8884.

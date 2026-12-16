@@ -25,12 +25,15 @@ auto_reboot_time: "04:30"
 # --- Firewall ------------------------------------------------------------
 # Every public port. Docker publishes its ports past ufw anyway (wiki Server-Infra §10),
 # so this list and the compose files must agree; it keeps `ufw status` honest.
+# proto is tcp unless it is given.
 public_ports:
   - { port: 22, comment: SSH }
   - { port: 80, comment: "HTTP (Caddy, ACME)" }
   - { port: 443, comment: "HTTPS (Caddy)" }
   - { port: 8883, comment: "MQTT over TLS (Mosquitto)" }
   - { port: 8884, comment: "MQTT over TLS, device certificates (Mosquitto)" }
+  - { port: 53, comment: "DNS, zone direct.rmx.lt (CoreDNS)" }
+  - { port: 53, proto: udp, comment: "DNS, zone direct.rmx.lt (CoreDNS)" }
 
 # --- Docker --------------------------------------------------------------
 # Docker's apt signing key, as published in Docker's install docs.
@@ -44,6 +47,11 @@ repo_branch: production
 services_dir: "{{ repo_dir }}/services"
 # Caddy gets this certificate; cert-sync copies it to Mosquitto.
 mqtt_domain: mqtt.rmx.lt
+# Every mower gets the name <mower>.direct.rmx.lt and a certificate for it
+# (wiki Server-Infra §10 "Mower names and certificates").
+direct_mowers: [mower-01]
+# The ACME server for them: a URL or a short name that lego knows.
+direct_acme_server: letsencrypt
 
 # This repo on the machine that runs ansible (files are copied from here).
 repo_src: "{{ playbook_dir | dirname }}"

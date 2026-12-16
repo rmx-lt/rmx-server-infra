@@ -1,0 +1,21 @@
+# Gets a certificate on the first run and renews what is due. The run carries
+# on without one (Let's Encrypt is down, the name is not delegated to us): the
+# installed certificate stays, and the timer tries again twice a day. The
+# smoke test fails when no certificate is there or it is close to its end.
+
+- name: Start the DNS server
+  ansible.builtin.command: docker compose up -d dns
+  args: { chdir: "{{ services_dir }}" }
+  register: dns_up
+  changed_when: dns_up.stderr is search('Created|Recreated|Started')
+  when: not ansible_check_mode
+
+- name: Get or renew the certificates
+  ansible.builtin.command: /usr/local/sbin/rmx-direct-cert
+  register: direct_cert
+  until: direct_cert.rc == 0
+  retries: 2
+  delay: 15
+  changed_when: direct_cert.stdout is search('Wrote the zone|Installed new certificate')
+  ignore_errors: true  # shows the error of lego and carries on
+  when: not ansible_check_mode

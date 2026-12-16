@@ -1,5 +1,5 @@
 # The server answers: sites over HTTPS (through localhost, so DNS doesn't
-# matter) and MQTT's TLS port.
+# matter), MQTT's TLS port, and the names and certificates of the mowers.
 
 - name: Sites answer over HTTPS
   ansible.builtin.command: >
@@ -37,3 +37,22 @@
   delay: 5
   changed_when: false
   failed_when: smoke_app.stdout is not search('"status":"ok"')
+
+- name: Names of the mowers resolve
+  ansible.builtin.command: dig +short @{{ ansible_facts['default_ipv4']['address'] }} {{ item }}.direct.rmx.lt
+  loop: "{{ direct_mowers }}"
+  register: smoke_dns
+  until: smoke_dns.stdout == '192.168.4.1'
+  retries: 6
+  delay: 5
+  changed_when: false
+
+# As a browser sees it in 14 days: trusted, for this name, and not at its end.
+- name: Certificates of the mowers are valid for more than 14 days
+  ansible.builtin.shell: >
+    openssl verify -attime $(( $(date +%s) + 14 * 86400 )) -verify_hostname {{ item }}.direct.rmx.lt
+    -untrusted {{ cert }} {{ cert }}
+  vars:
+    cert: "{{ services_dir }}/dns/data/certs/{{ item }}/fullchain.pem"
+  loop: "{{ direct_mowers }}"
+  changed_when: false
