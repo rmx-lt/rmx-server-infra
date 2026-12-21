@@ -1,0 +1,19 @@
+# Reopens an issue closed as completed with unticked plan steps (`- [ ]`).
+# Runs when an issue is closed. Why: a close by a PR merge or in the web UI
+# skips the agent-side check. Calls the shared workflow in
+# rmx-lt/blade-of-grass; the canonical copy of this file is
+# tools/drift/callers/split/ there.
+# Spec: https://github.com/rmx-lt/blade-of-grass/issues/135
+name: plan-check
+
+on:
+  issues:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  plan-check:
+    permissions:
+      issues: write
+    uses: rmx-lt/blade-of-grass/.github/workflows/reusable-plan-check.yml@development
