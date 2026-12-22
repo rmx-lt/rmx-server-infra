@@ -2,8 +2,9 @@
 # Build the revocation list that Mosquitto uses on port 8884 (wiki Server-Infra
 # §10 "Device certificates: signing key and revocation list").
 #
-# Two CAs sign mower certificates, and each one has its own list:
-#   - the issuing CA on the PC: config/device-ca/crl.pem in this repo
+# Two CAs signed mower certificates, and each one has its own list:
+#   - the old issuing CA, which was on the PC: config/device-ca/crl.pem in this
+#     repo. It revokes serial 01 and does not change any more
 #   - the app: crl.pem in its folder, signed by issuing.pem next to it
 # Mosquitto reads one file with both. When it changed, this script sends SIGHUP,
 # which loads it without dropping connections.
@@ -57,7 +58,7 @@ if [[ -e $APP/crl.pem || -L $APP/crl.pem ]] || had_app_list; then
 		echo "The list of the app is not good, the installed list stays" >&2
 		failed=1
 		# Nothing installed yet: without the file Mosquitto does not start. The
-		# list of the PC alone refuses every certificate that the app signed.
+		# old list alone refuses every certificate that the app signed.
 		[[ ! -s $DEST ]] || exit 1
 	fi
 fi
