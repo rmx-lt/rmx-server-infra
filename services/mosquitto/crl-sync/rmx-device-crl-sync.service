@@ -1,0 +1,11 @@
+[Unit]
+Description=Give Mosquitto the revocation lists of the mower certificates
+After=docker.service
+Wants=docker.service
+# Many lists in a short time must not end in a failed path unit.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/rmx-device-crl-sync
+TimeoutStartSec=2min

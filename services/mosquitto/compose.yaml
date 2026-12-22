@@ -25,7 +25,8 @@ services:
       # Server only (gitignored):
       #   data/auth/passwd  - logins (hashed), owner 1883, mode 0600
       #   data/auth/acl     - installed copy of config/acl, owner 1883, mode 0600
-      #   data/certs/       - TLS cert + key, copied from Caddy by cert-sync
+      #   data/certs/       - TLS cert + key, copied from Caddy by cert-sync,
+      #                       and device-crl.pem, written by crl-sync
       #   data/store/       - persistence (retained messages, sessions)
       - ./data/auth:/mosquitto/auth
       - ./data/certs:/mosquitto/certs:ro

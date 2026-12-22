@@ -52,7 +52,7 @@ restore() {
 	mk_tmp
 	local rel=${REPO#/}
 	tar -xzf "$file" -C "$TMP" ./app.dump "$rel/services/mosquitto/data/store" \
-		"$rel/services/app/firmware" "$rel/services/app/.env" 2>/dev/null || true
+		"$rel/services/app/firmware" "$rel/services/app/data/device-ca" "$rel/services/app/.env" 2>/dev/null || true
 
 	if [[ -f $TMP/app.dump ]]; then
 		running db || die "db is not running (start it: docker compose up -d db)"
@@ -79,6 +79,23 @@ restore() {
 		cp -a "$fw/." "$REPO/services/app/firmware/"
 		chown -R "$ADMIN:$ADMIN" "$REPO/services/app/firmware"
 		log "firmware images restored"
+	fi
+
+	# The signing key for mower certificates. A new server made its own key at its
+	# first start: replace the whole folder, and restart the app, which holds the key.
+	local ca=$TMP/$rel/services/app/data/device-ca
+	if [[ -d $ca ]]; then
+		local ca_dest=$REPO/services/app/data/device-ca ca_app_was_up=false
+		if running app; then
+			ca_app_was_up=true
+			compose stop app 2>/dev/null
+		fi
+		mkdir -p "$ca_dest"
+		find "$ca_dest" -mindepth 1 -delete # keeps the folder: it is a mount of the app
+		cp -a "$ca/." "$ca_dest/"
+		chown -R 65532:65532 "$ca_dest"
+		if $ca_app_was_up; then compose start app 2>/dev/null; fi
+		log "signing key for mower certificates restored"
 	fi
 
 	# The app image that was deployed, not the (possibly older) one in the vault.

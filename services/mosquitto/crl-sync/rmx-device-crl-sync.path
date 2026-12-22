@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch the revocation list that the app writes
+
+[Path]
+PathChanged=/opt/rmx-vps/services/app/data/device-ca/crl.pem
+
+[Install]
+WantedBy=paths.target

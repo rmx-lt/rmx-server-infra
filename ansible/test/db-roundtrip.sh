@@ -35,15 +35,22 @@ mkdir -p "$REPO/services/mosquitto/data/store"
 echo "retained-message-store" >"$REPO/services/mosquitto/data/store/mosquitto.db"
 mkdir -p "$REPO/services/app/firmware"
 echo "firmware-image" >"$REPO/services/app/firmware/app.bin"
+CA_DIR=$REPO/services/app/data/device-ca
+install -d -o 65532 -g 65532 -m 0700 "$CA_DIR"
+install -o 65532 -g 65532 -m 0600 <(echo "signing-key") "$CA_DIR/issuing.key.pem"
 
 RMX_REPO=$REPO "$CI" backup >"$WORK/backup.tar.gz"
 listing=$(tar -tzf "$WORK/backup.tar.gz")
 grep -qx './app.dump' <<<"$listing"
 grep -q 'services/mosquitto/data/store/mosquitto.db' <<<"$listing"
 grep -q 'services/app/firmware/app.bin' <<<"$listing"
+grep -q 'services/app/data/device-ca/issuing.key.pem' <<<"$listing"
 
 psql -q -c "DELETE FROM readings WHERE v > 10" -c "INSERT INTO readings VALUES (now(), -1)" >/dev/null
 rm "$REPO/services/mosquitto/data/store/mosquitto.db" "$REPO/services/app/firmware/app.bin"
+# A rebuilt server: the app made another key at its first start.
+echo "new-key" >"$CA_DIR/issuing.key.pem"
+echo "new-list" >"$CA_DIR/crl.pem"
 echo "damaged: $(psql -c 'SELECT count(*), sum(v) FROM readings')"
 
 RMX_REPO=$REPO RMX_ADMIN=root "$CI" restore "$WORK/backup.tar.gz"
@@ -53,4 +60,6 @@ echo "after:  $after"
 [[ $(psql -c "SELECT count(*) FROM timescaledb_information.hypertables") == 1 ]] || { echo "FAIL: hypertable lost" >&2; exit 1; }
 [[ $(cat "$REPO/services/mosquitto/data/store/mosquitto.db") == retained-message-store ]] || { echo "FAIL: mosquitto store not restored" >&2; exit 1; }
 [[ $(cat "$REPO/services/app/firmware/app.bin") == firmware-image ]] || { echo "FAIL: firmware not restored" >&2; exit 1; }
+[[ $(cat "$CA_DIR/issuing.key.pem") == signing-key && ! -e $CA_DIR/crl.pem ]] || { echo "FAIL: signing key not restored" >&2; exit 1; }
+[[ $(stat -c '%u %a' "$CA_DIR" "$CA_DIR/issuing.key.pem" | xargs) == '65532 700 65532 600' ]] || { echo "FAIL: owner or mode of the signing key" >&2; exit 1; }
 echo "OK: backup and restore round trip"
