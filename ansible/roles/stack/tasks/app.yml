@@ -23,6 +23,16 @@
     group: root
     mode: "0755"
 
+# The app's signing key for mower certificates and its revocation list. Only the
+# app (uid 65532) and root read it. The play never touches what is inside.
+- name: App folder for the signing key
+  ansible.builtin.file:
+    path: "{{ services_dir }}/app/data/device-ca"
+    state: directory
+    owner: "65532"
+    group: "65532"
+    mode: "0700"
+
 # The firmware images, one folder per board (FIRMWARE_DIR/gateway and
 # FIRMWARE_DIR/autopilot). The app serves them over MQTT, read-only.
 - name: App firmware folders

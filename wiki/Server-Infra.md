@@ -275,6 +275,7 @@ services/
 │   │   ├── mosquitto.conf  # listeners, TLS, logins, persistence
 │   │   └── acl             # access rules (source; Mosquitto reads an installed copy)
 │   ├── cert-sync/        # host script + systemd timer: Caddy's cert -> Mosquitto
+│   ├── crl-sync/         # host script + systemd path and timer: revocation lists -> Mosquitto
 │   ├── tests/mqtt-tests.ps1  # test suite, run from the Windows PC
 │   └── data/             # (server only, gitignored) logins, cert copy, persistence
 ├── dns/
@@ -288,7 +289,7 @@ services/
     ├── .env.example      # template for .env (server only: passwords, NTRIP settings, APP_TAG the deployed image)
     ├── deploy/           # deploy script, sudoers rule, authorized_keys template
     ├── firmware/         # (server only, gitignored) gateway/ and autopilot/: signed images <version>.bin
-    └── data/             # (server only, gitignored) database files, credentials.txt
+    └── data/             # (server only, gitignored) database files, credentials.txt, device-ca/ (signing key)
 ```
 
 - Per-service secrets go in `services/<name>/.env` (gitignored). Commit a `.env.example` with placeholder values next to it.
@@ -343,13 +344,13 @@ The app serves the autopilot's firmware images over MQTT (wiki [Server-App → F
 - Image `eclipse-mosquitto:2.1-alpine` (2.1.2 when installed; there is no plain `2.1` tag); container `rmx-mosquitto-1`; `mem_limit: 64m` (it uses ~3.5 MB).
 - Listeners ([`config/mosquitto.conf`](https://github.com/rmx-lt/rmx-server-infra/blob/development/services/mosquitto/config/mosquitto.conf)):
   - **8883**: MQTT over TLS, TLS 1.2 minimum (1.3 preferred), certificate for `mqtt.rmx.lt`. Password logins. Published.
-  - **8884**: MQTT over TLS for a device client certificate. Same server certificate as 8883. `require_certificate true`, `cafile` is `config/device-ca/root.pem`, `crlfile` is `config/device-ca/crl.pem`, `use_identity_as_username true` (the certificate CN is the MQTT username, so `pattern readwrite mower/%u/#` is `mower/<cn>/#`). Published. A password-only login is refused on 8884 (no certificate, TLS handshake fails). Password logins stay on 8883, which ignores client certificates.
+  - **8884**: MQTT over TLS for a device client certificate. Same server certificate as 8883. `require_certificate true`, `cafile` is `config/device-ca/root.pem`, `crlfile` is `data/certs/device-crl.pem` (see [Device certificates](#device-certificates-signing-key-and-revocation-list)), `use_identity_as_username true` (the certificate CN is the MQTT username, so `pattern readwrite mower/%u/#` is `mower/<cn>/#`). Published. A password-only login is refused on 8884 (no certificate, TLS handshake fails). Password logins stay on 8883, which ignores client certificates.
   - **1883**: plain MQTT for containers on `rmx_edge` (the app). Not published.
   - All: `allow_anonymous false`, logins from `data/auth/passwd` (not used on 8884), rules from `data/auth/acl`.
 - Ansible writes `config/device-listener/8884.conf` only when both `config/device-ca/root.pem` and `config/device-ca/crl.pem` are in the checkout (`mosquitto.conf` ends with `include_dir /mosquitto/config/device-listener`). Those two files are public ([Device-CA](https://github.com/rmx-lt/blade-of-grass/blob/development/wiki/Device-CA.md) in the meta repo). There is no placeholder certificate. Until both files are committed the directory has no listener file and Mosquitto runs on 8883 and 1883 only, so a deploy before the CA exists is safe. `8884.conf` is generated on the server and gitignored.
 - Settings are global (no `per_listener_settings`): the same `allow_anonymous false`, `password_file` and `acl_file` apply to 8883 and 8884. On 8884 `use_identity_as_username` makes the certificate CN the username, so a CN is checked against the ACL like a login name and no password is used (tested: a valid certificate plus a password still acts as the CN). **A CN of `app` would get that login's ACL: never sign that name or `status`.**
-- Applying changes: adding or removing `8884.conf` makes the play run `Restart mosquitto` (one short disconnect; a reload does not bind a new port). The port mapping `8884:8884` in `services/mosquitto/compose.yaml` is applied by `docker compose up -d`, which recreates the container once, the first time this version is deployed (clients reconnect). Replacing `crl.pem` or `root.pem` later is a SIGHUP (`Reload mosquitto`, no disconnects): tested, a newly revoked certificate is refused after the reload. The device sends its certificate plus the issuing certificate (`<name>.chain.pem`); the server stores no device private key.
-- **Current state:** the real device CA was created on 2026-11-10 and its public `root.pem` and `crl.pem` are committed, so the deploy enables 8884. The CRL revokes serial `01`. Its `nextUpdate` is 2036-12-13; regenerate and redeploy it on every revoke. If either file is removed, the listener is not written and Mosquitto runs on 8883 and 1883 only. **Steps for a new CRL** ([Device-CA](https://github.com/rmx-lt/blade-of-grass/blob/development/wiki/Device-CA.md)). 1: after `revoke` (or `crl`) on the PC, copy `root.pem` and `crl.pem` from `%USERPROFILE%\.rmx-device-ca` to `services/mosquitto/config/device-ca/` in a PR to `development`; check they are the public files (`BEGIN X509 CRL`, never a key). 2: merge to `production` and deploy; no disconnects. Redeploy the CRL before its `nextUpdate`, or Mosquitto refuses every device.
+- Applying changes: adding or removing `8884.conf` makes the play run `Restart mosquitto` (one short disconnect; a reload does not bind a new port). The port mapping `8884:8884` in `services/mosquitto/compose.yaml` is applied by `docker compose up -d`, which recreates the container once, the first time this version is deployed (clients reconnect). Replacing `crl.pem` or `root.pem` later is a SIGHUP (no disconnects): tested, a newly revoked certificate is refused after the reload. The device sends its certificate plus the issuing certificate (`<name>.chain.pem`); the server stores no device private key.
+- **Current state:** the real device CA was created on 2026-11-10 and its public `root.pem` and `crl.pem` are committed, so the deploy enables 8884. The CRL revokes serial `01`. Its `nextUpdate` is 2036-12-13; regenerate and redeploy it on every revoke. If either file is removed, the listener is not written and Mosquitto runs on 8883 and 1883 only. **Steps for a new CRL of the issuing CA on the PC** ([Device-CA](https://github.com/rmx-lt/blade-of-grass/blob/development/wiki/Device-CA.md)). 1: after `revoke` (or `crl`) on the PC, copy `root.pem` and `crl.pem` from `%USERPROFILE%\.rmx-device-ca` to `services/mosquitto/config/device-ca/` in a PR to `development`; check they are the public files (`BEGIN X509 CRL`, never a key). 2: merge to `production` and deploy; no disconnects. Redeploy the CRL before its `nextUpdate`, or Mosquitto refuses every device.
 - On 8883, `use_username_as_clientid true`: the client ID is always the username. A second login as `mower-test` replaces the first (the broker logs "session taken over"), so one device can't kick another off by copying its client ID.
 - **No MQTT for browsers** (the production design, since 2026-10-20): browsers talk only to the app (HTTPS and its WebSocket, with a session); devices use 8884 (certificate), tools and tests 8883 (password), and the app uses 1883. The WebSocket listener 9001, Caddy's `wss://mqtt.rmx.lt/mqtt` route and the old browser login were removed. That also closed the client-ID takeover over WebSockets (`use_username_as_clientid` was off on 9001) and means Mosquitto sees every device's real IP.
 - Persistence on (`data/store/mosquitto.db`, saved every 5 min and on shutdown): retained messages and persistent sessions survive restarts.
@@ -374,6 +375,7 @@ Server-only files in `services/mosquitto/data/` (gitignored). The encrypted depl
 | `auth/passwd` | 1883, `0600` | Logins (salted password hashes) |
 | `auth/acl` | 1883, `0600` | Installed copy of `config/acl` |
 | `certs/fullchain.pem`, `certs/privkey.pem` | 1883, `0644` / `0600` | Copy of Caddy's certificate (see below) |
+| `certs/device-crl.pem` | 1883, `0644` | The revocation lists for 8884, written by `rmx-device-crl-sync` |
 | `store/` | 1883, `0700` | Persistence |
 | `credentials.txt` | root, `0600` | The **plain-text passwords**, one `user password` per line |
 
@@ -428,6 +430,60 @@ powershell -ExecutionPolicy Bypass -File services\mosquitto\tests\mqtt-tests.ps1
 ```
 
 All 12 tests passed on 2026-10-15, and again on 2026-10-18 after the WebSocket listener was added (in both Windows PowerShell 5.1 and PowerShell 7).
+
+### Device certificates: signing key and revocation list
+
+The app signs mower certificates ([rmx-server-app issue 237](https://github.com/rmx-lt/rmx-server-app/issues/237)). This section is the contract between the app and the server. The app gets two folders and two environment variables:
+
+| Variable | Value in the app | On the server | Access of the app |
+|---|---|---|---|
+| `DEVICE_CA_DIR` | `/device-ca` | `services/app/data/device-ca/` | Read and write. Owner uid 65532, mode `0700` |
+| `DEVICE_ROOT_CERT` | `/device-root/root.pem` | `services/mosquitto/config/device-ca/root.pem` | Read-only. The public root certificate from this repo |
+
+If `DEVICE_CA_DIR` is not set, the app does not sign.
+
+**Files in `DEVICE_CA_DIR`.** The app creates all of them. The playbook makes only the empty folder and never changes what is inside.
+
+| File | Mode | Contents |
+|---|---|---|
+| `issuing.key.pem` | `0600` | The signing key, ECDSA P-256. It never leaves the server, except in the encrypted backup |
+| `issuing.pem` | `0644` | The signing certificate, signed by the root. PEM, one certificate |
+| `crl.pem` | `0644` | The revocation list of the app |
+
+The app can keep more files there, for example its request for the signing certificate. No other user on the server can read the folder. Mosquitto does not see it.
+
+**Format of `crl.pem`:**
+
+- One X.509 CRL version 2 in PEM (`BEGIN X509 CRL`), at most 1 MB, signed with `issuing.key.pem` (ECDSA with SHA-256).
+- It has the extensions `authorityKeyIdentifier` (equal to the `subjectKeyIdentifier` of `issuing.pem`) and `cRLNumber` (one higher in each list).
+- It is a full list: each revoked certificate of this signing certificate that is not expired. An empty list is valid.
+- `thisUpdate` is not in the future. `nextUpdate` is 90 days later. The app writes a new list on each revocation, and also when fewer than 60 days are left. After `nextUpdate` the broker refuses every certificate that the app signed.
+
+**Rules for writing:**
+
+1. Write a new file in the same folder, then rename it to `crl.pem`. A reader then never sees half a file.
+2. Write `issuing.pem` before the first `crl.pem`.
+3. Write the first `crl.pem`, an empty list, before you give out the first certificate. Without a list the broker refuses every certificate that the app signed.
+4. Give the signing certificate its own subject, not `CN=RMX Device Issuing CA`. That is the name of the issuing CA on the PC.
+
+**How the list reaches Mosquitto.** The app has no access to Docker or to the broker.
+
+1. `rmx-device-crl-sync.path` on the host sees the new `crl.pem` and starts `/usr/local/sbin/rmx-device-crl-sync` (source: [`crl-sync/`](https://github.com/rmx-lt/rmx-server-infra/tree/development/services/mosquitto/crl-sync)).
+2. The script makes sure that the root signed `issuing.pem`, that `issuing.pem` signed the list, and that the list is in date. If not, or if the list is gone, the installed list stays and the service fails with the reason in its log.
+3. It writes `mosquitto/data/certs/device-crl.pem`. This file holds two lists: `config/device-ca/crl.pem` from this repo (the issuing CA on the PC, which revokes serial `01`) and the list of the app.
+4. It sends SIGHUP to Mosquitto. Mosquitto loads the file without a restart and without disconnects.
+
+This takes a few seconds. `rmx-device-crl-sync.timer` runs the same script every 5 minutes, for a change that the path unit missed and for a reload that failed. The playbook runs it too.
+
+> ⚠️ A revocation stops the next login. A mower that is connected stays connected until its connection ends.
+
+```bash
+sudo rmx-device-crl-sync                         # build and load the list now
+sudo journalctl -u rmx-device-crl-sync           # what it did, or why it refused a list
+sudo openssl storeutl -noout -text -crls /opt/rmx-vps/services/mosquitto/data/certs/device-crl.pem    # both lists
+```
+
+**Backup.** The encrypted backup before each deploy includes the folder. `rmx-ci restore` replaces the whole folder and restarts the app. Revocations after the backup are then lost: revoke these certificates again.
 
 ### Mower names and certificates (direct.rmx.lt)
 
@@ -486,7 +542,7 @@ Check the certificates from the PC: `curl.exe -vI https://rmx.lt` (Windows curl 
 | Container | Image | Networks | Memory | Notes |
 |---|---|---|---|---|
 | `db` | `timescale/timescaledb:2.30.2-pg17` | `rmx_backend` | `mem_limit 256m` (~60 MB used) | No ports. User and database `app`. Tuned small: `shared_buffers=32MB`, `work_mem=2MB`, `max_connections=20`, no parallel workers, `timescaledb.max_background_workers=3`, `timescaledb.telemetry_level=off`. Data in `app/data/db/` |
-| `app` | `ghcr.io/rmx-lt/rmx-server-app:${APP_TAG}` | `rmx_edge` + `rmx_backend` | `mem_limit 64m` | No ports; Caddy proxies to `app:8080`. Health check every 5 s (`/app/rmx-server healthcheck`, i.e. `GET /health`). A static Go binary on `distroless/static`, `GOMEMLIMIT=40MiB` inside the 64 MB limit. Environment: `DATABASE_URL`, `MQTT_HOST=mosquitto`, `MQTT_PORT=1883`, `MQTT_USERNAME=app`, `MQTT_PASSWORD`, `ALLOWED_ORIGINS=https://app.rmx.lt`, `LOG_LEVEL=info`, `FIRMWARE_DIR=/firmware`, `DIRECT_CERT_DIR=/direct-certs` (the [certificates of the mowers](#mower-names-and-certificates-directrmxlt), read-only), and `NTRIP_HOST`, `NTRIP_PORT`, `NTRIP_MOUNTPOINT`, `NTRIP_USER`, `NTRIP_PASSWORD` (from `app/.env`, empty = no caster; see [NTRIP settings](#ntrip-settings)). `BIND_ADDR` and `STATIC_DIR` are set in the image; `MQTT_CLIENT_ID`, `MQTT_TOPIC_PREFIX` and `DB_MAX_CONNECTIONS` use the app's defaults |
+| `app` | `ghcr.io/rmx-lt/rmx-server-app:${APP_TAG}` | `rmx_edge` + `rmx_backend` | `mem_limit 64m` | No ports; Caddy proxies to `app:8080`. Health check every 5 s (`/app/rmx-server healthcheck`, i.e. `GET /health`). A static Go binary on `distroless/static`, `GOMEMLIMIT=40MiB` inside the 64 MB limit. Environment: `DATABASE_URL`, `MQTT_HOST=mosquitto`, `MQTT_PORT=1883`, `MQTT_USERNAME=app`, `MQTT_PASSWORD`, `ALLOWED_ORIGINS=https://app.rmx.lt`, `LOG_LEVEL=info`, `FIRMWARE_DIR=/firmware`, `DIRECT_CERT_DIR=/direct-certs` (the [certificates of the mowers](#mower-names-and-certificates-directrmxlt), read-only), `DEVICE_CA_DIR=/device-ca` and `DEVICE_ROOT_CERT=/device-root/root.pem` (the [signing key](#device-certificates-signing-key-and-revocation-list)), and `NTRIP_HOST`, `NTRIP_PORT`, `NTRIP_MOUNTPOINT`, `NTRIP_USER`, `NTRIP_PASSWORD` (from `app/.env`, empty = no caster; see [NTRIP settings](#ntrip-settings)). `BIND_ADDR` and `STATIC_DIR` are set in the image; `MQTT_CLIENT_ID`, `MQTT_TOPIC_PREFIX` and `DB_MAX_CONNECTIONS` use the app's defaults |
 
 > **The app and its database are always on.** Do not stop `app` or `db` unless the owner asks.
 
@@ -496,6 +552,7 @@ Check the certificates from the PC: `curl.exe -vI https://rmx.lt` (Windows curl 
 |---|---|---|
 | `app/.env` | rmx, `0600` | `APP_DB_PASSWORD`, `APP_MQTT_PASSWORD`, the `NTRIP_*` settings (see [NTRIP settings](#ntrip-settings)) and `APP_TAG`, the deployed image (`production` on a fresh server, then `sha-…`; template: [`.env.example`](https://github.com/rmx-lt/rmx-server-infra/blob/development/services/app/.env.example)). **Only the deploy script changes `APP_TAG`**: a deploy is just "rewrite that line + recreate app". rmx owns the file because `docker compose` (run as rmx) must read it |
 | `app/data/credentials.txt` | root, `0600` | Plain-text copies: the app logins, DB password |
+| `app/data/device-ca/` | uid 65532, `0700` | The app's [signing key and revocation list](#device-certificates-signing-key-and-revocation-list) |
 | `app/firmware/` | rmx, `0755` | OTA images per board: `gateway/` and `autopilot/` (`*.bin`), see [Firmware images](#firmware-images-ota) |
 | `mosquitto/data/credentials.txt` | root, `0600` | Also holds `app` |
 

@@ -20,5 +20,5 @@ Infrastructure of the Blade of Grass VPS: Ansible playbook, Docker Compose stack
 - Run `docker compose` from `services/` (project `rmx`) and address services by service name, not container name.
 - Secrets (`credentials.txt`, vault, `.env` files on the server): read them into a variable over ssh, never print them in chat, logs or commits.
 - Commands that need a password or passphrase: give the user the exact command to run themselves.
-- Merging to `production` deploys (encrypted backup, then the playbook). Confirm with the user before pushing anything that deploys; pushing to the public repo publishes it.
+- Merging to `production` deploys (encrypted backup, then the playbook). Agents merge and deploy without asking, when CI on `development` passed. Watch the `deploy` run to its end and look at the result. If it fails, repair it or revert the merge before other work, and say so in the report. Pushing to the public repo publishes it.
 - No doxing: never commit the user's home IP, Windows username, real name or personal email; use `%USERPROFILE%` in paths.

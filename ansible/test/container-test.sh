@@ -42,6 +42,9 @@ ct 'rm -f /etc/apt/apt.conf.d/docker-clean; apt-get update -qq; apt-cache policy
 ct 'd=/opt/rmx-vps/services/caddy/data/data/caddy/certificates/test/mqtt.rmx.lt && mkdir -p $d &&
 	openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=mqtt.rmx.lt -keyout $d/mqtt.rmx.lt.key -out $d/mqtt.rmx.lt.crt 2>/dev/null'
 
+# A test root instead of the real device CA, for the revocation lists below.
+ct 'bash /opt/rmx-vps/ansible/test/device-crl-test.sh prepare && chown -R rmx:rmx /opt/rmx-vps/services/mosquitto/config'
+
 fail() { echo "FAIL: $*" >&2; exit 1; }
 # LEGO_TLS_SKIP_VERIFY: nothing trusts Pebble's own certificate.
 play() { ct "cd /opt/rmx-vps/ansible && LEGO_TLS_SKIP_VERIFY=true ansible-playbook site.yml --skip-tags smoke -e direct_acme_server=$ACME $*"; }
@@ -123,10 +126,16 @@ ct 'docker stop pebble >/dev/null'
 if cert_run --renew-force; then fail "a renewal without an ACME server succeeded"; fi
 [[ $(pair) == "$renewed" ]] || fail "a failed renewal changed the installed certificate"
 
+echo "== revocation lists: the app writes one, the broker follows without a restart"
+ct 'bash /opt/rmx-vps/ansible/test/device-crl-test.sh check' || fail "revocation lists"
+signing_key() { ct 'sha256sum /opt/rmx-vps/services/app/data/device-ca/issuing.key.pem'; }
+key_before=$(signing_key)
+
 # The ACME server is still down here: the playbook must not mind.
 echo "== run 2: must change nothing"
 second=$(play | tee /dev/stderr)
 grep -Eq 'changed=0 .*failed=0' <<<"$second" || fail "second run changed something"
+[[ $(signing_key) == "$key_before" ]] || fail "second run changed the signing key"
 echo "== --check after a manual change must report it"
 ct "sed -i 's/^X11Forwarding no/X11Forwarding yes/' /etc/ssh/sshd_config.d/00-rmx.conf"
 third=$(play --check --diff | tee /dev/stderr)

@@ -84,6 +84,11 @@ services:
       # of <mower>.direct.rmx.lt. The app gives it to the phone, which takes it
       # to the mower. Empty until the first certificate is there.
       DIRECT_CERT_DIR: /direct-certs
+      # The app's signing key for mower certificates, its certificate and its
+      # revocation list: files and format in wiki Server-Infra §10.
+      DEVICE_CA_DIR: /device-ca
+      # The public root certificate of the device CA.
+      DEVICE_ROOT_CERT: /device-root/root.pem
       # The NTRIP caster the app tells the mowers to use, from app/.env (set
       # by hand, not in the vault). Empty = none: the app starts either way, but wants all of
       # host, mountpoint, user and password, or none. Empty port = 2101.
@@ -99,6 +104,9 @@ services:
       # Written by rmx-direct-cert, owned by uid 65532. The whole folder: a
       # renewal replaces the files.
       - ../dns/data/certs:/direct-certs:ro
+      # The only folder the app writes to. Owner uid 65532, mode 0700.
+      - ./data/device-ca:/device-ca
+      - ../mosquitto/config/device-ca:/device-root:ro
     # Same check as the image's HEALTHCHECK (GET /health), but more
     # often, so the deploy script sees "healthy" within seconds.
     healthcheck:

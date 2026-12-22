@@ -46,8 +46,7 @@
   notify: Reload mosquitto
 
 # Public device CA files (wiki Device-CA). No placeholders: the listener
-# exists only when both files are in the checkout. A CRL change reloads
-# with SIGHUP. Creating or deleting 8884.conf restarts, because a reload
+# exists only when both files are in the checkout. Creating or deleting 8884.conf restarts, because a reload
 # does not bind a new port.
 - name: Device CA certificate and CRL
   ansible.builtin.stat:
@@ -67,6 +66,40 @@
   loop_control:
     label: "{{ item.item }}"
 
+# Mosquitto reads one file with the CRL of this repo and the one of the app
+# (wiki Server-Infra §10). It must exist before the listener names it.
+- name: Device CRL script
+  ansible.builtin.copy:
+    src: "{{ services_dir }}/mosquitto/crl-sync/rmx-device-crl-sync.sh"
+    remote_src: true
+    dest: /usr/local/sbin/rmx-device-crl-sync
+    mode: "0755"
+
+- name: Build the CRL for Mosquitto
+  ansible.builtin.command: /usr/local/sbin/rmx-device-crl-sync
+  register: device_crl
+  changed_when: device_crl.stdout is search('Installed new revocation list')
+  ignore_errors: true  # a bad list of the app: shows the error, the installed one stays
+
+- name: Device CRL units
+  ansible.builtin.copy:
+    src: "{{ services_dir }}/mosquitto/crl-sync/{{ item }}"
+    remote_src: true
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop: [rmx-device-crl-sync.service, rmx-device-crl-sync.path, rmx-device-crl-sync.timer]
+  register: device_crl_units
+
+- name: Device CRL is built after every change
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+    daemon_reload: "{{ device_crl_units.changed }}"
+  loop: [rmx-device-crl-sync.path, rmx-device-crl-sync.timer]
+  # In --check the units aren't written yet, so systemd can't find them (#43).
+  when: not (ansible_check_mode and device_crl_units.changed)
+
 - name: Device certificate listener
   ansible.builtin.copy:
     dest: "{{ services_dir }}/mosquitto/config/device-listener/8884.conf"
@@ -82,7 +115,7 @@
       certfile /mosquitto/certs/fullchain.pem
       keyfile /mosquitto/certs/privkey.pem
       cafile /mosquitto/config/device-ca/root.pem
-      crlfile /mosquitto/config/device-ca/crl.pem
+      crlfile /mosquitto/certs/device-crl.pem
       require_certificate true
       use_identity_as_username true
       use_username_as_clientid true
