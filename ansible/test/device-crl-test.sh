@@ -68,13 +68,16 @@ app_writes() { docker compose -f "$SERVICES/compose.yaml" exec -T -u 65532:65532
 broker() { docker compose -f "$SERVICES/compose.yaml" "$@"; }
 login() {
 	docker run --rm --network rmx_edge -v "$CA:/ca:ro" eclipse-mosquitto:2.1-alpine timeout 10 \
-		mosquitto_pub -h mosquitto -p 8884 --cafile /ca/server.crt --insecure \
-		--cert "/ca/$1.pem" --key "/ca/$1.key" -t "mower/$1/test" -m x -q 1 >/dev/null 2>&1
+		mosquitto_pub -d -h mosquitto -p 8884 --cafile /ca/server.crt --insecure \
+		--cert "/ca/$1.pem" --key "/ca/$1.key" -t "mower/$1/test" -m x -q 1 2>&1
 }
-accepted() { login "$1" || fail "$1 is refused: $2"; echo "ok: $1 is accepted ($2)"; }
+accepted() { login "$1" >/dev/null || fail "$1 is refused: $2"; echo "ok: $1 is accepted ($2)"; }
+# refused NAME WHY [ALERT]: ALERT is the reason that the broker gives in the handshake.
 refused() {
-	if login "$1"; then fail "$1 is accepted: $2"; fi
-	echo "ok: $1 is refused ($2)"
+	local out alert=${3:-certificate revoked}
+	if out=$(login "$1"); then fail "$1 is accepted: $2"; fi
+	grep -q "alert $alert" <<<"$out" || fail "$1 is refused for another reason than '$alert': $out"
+	echo "ok: $1 is refused with '$alert' ($2)"
 }
 # Nobody sends a signal here: wait for the path unit to load the list of the app.
 in_use() {
@@ -116,7 +119,7 @@ check)
 	echo "-- before the app wrote a list"
 	accepted old-good "CA on the PC"
 	refused old-revoked "CA on the PC"
-	refused new-a "no list of the app yet"
+	refused new-a "no list of the app yet" "unknown ca"
 	echo "-- the app writes its first list"
 	app_writes issuing.key.pem <"$CA/app/key.pem"
 	app_writes issuing.pem <"$CA/app/cert.pem"
@@ -140,7 +143,9 @@ check)
 	keeps_list "not a list"
 	list app -crl_lastupdate 20200101000000Z -crl_nextupdate 20200102000000Z | app_writes crl.pem
 	keeps_list "out of date"
-	rm "$APP/crl.pem" && ln -s "$CA/good.pem" "$APP/crl.pem"
+	rm "$APP/crl.pem"
+	keeps_list "no list any more"
+	ln -s "$CA/good.pem" "$APP/crl.pem"
 	keeps_list "a link"
 	rm "$APP/crl.pem" && mkfifo "$APP/crl.pem"
 	keeps_list "a pipe"

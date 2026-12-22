@@ -469,7 +469,7 @@ The app can keep more files there, for example its request for the signing certi
 **How the list reaches Mosquitto.** The app has no access to Docker or to the broker.
 
 1. `rmx-device-crl-sync.path` on the host sees the new `crl.pem` and starts `/usr/local/sbin/rmx-device-crl-sync` (source: [`crl-sync/`](https://github.com/rmx-lt/rmx-server-infra/tree/development/services/mosquitto/crl-sync)).
-2. The script makes sure that the root signed `issuing.pem`, that `issuing.pem` signed the list, and that the list is in date. If not, the installed list stays and the service fails with the reason in its log.
+2. The script makes sure that the root signed `issuing.pem`, that `issuing.pem` signed the list, and that the list is in date. If not, or if the list is gone, the installed list stays and the service fails with the reason in its log.
 3. It writes `mosquitto/data/certs/device-crl.pem`. This file holds two lists: `config/device-ca/crl.pem` from this repo (the issuing CA on the PC, which revokes serial `01`) and the list of the app.
 4. It sends SIGHUP to Mosquitto. Mosquitto loads the file without a restart and without disconnects.
 

@@ -44,9 +44,13 @@ app_list() {
 	((from <= now && now < until)) || { echo "crl.pem is not in date" >&2; return 1; }
 }
 
+# Once a list of the app is installed, a missing one is an error too: without
+# it Mosquitto refuses every certificate that the app signed.
+had_app_list() { [[ $(grep -c '^-----BEGIN' "$DEST" 2>/dev/null) -gt 1 ]]; }
+
 failed=0
 openssl crl -in "$CA/crl.pem" -out "$tmp/all.pem"
-if [[ -e $APP/crl.pem || -L $APP/crl.pem ]]; then
+if [[ -e $APP/crl.pem || -L $APP/crl.pem ]] || had_app_list; then
 	if app_list; then
 		cat "$tmp/app.pem" >>"$tmp/all.pem"
 	else
