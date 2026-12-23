@@ -8,7 +8,7 @@
   args: { chdir: "{{ services_dir }}" }
   changed_when: true
 
-# SIGHUP reloads logins, ACL, mosquitto.conf and the certificate without
+# SIGHUP reloads logins, ACL and the certificate without
 # dropping clients. chdir is required: the play runs from ansible/, and
 # without it `docker compose` finds no project, the old `ps` test was empty,
 # and changed_when still reported success (issue 70). Always try the signal.
@@ -40,3 +40,12 @@
     executable: /bin/bash
   register: mosquitto_reload
   changed_when: (mosquitto_reload.stdout | default('')) is search('reloaded')
+
+# A new mosquitto.conf. A stopped broker reads it when it starts.
+- name: Restart mosquitto
+  ansible.builtin.shell: |
+    if [ -n "$(docker compose ps -q --status running mosquitto)" ]; then
+      docker compose restart mosquitto
+    fi
+  args: { chdir: "{{ services_dir }}" }
+  changed_when: true
