@@ -1,6 +1,5 @@
-# The app's server-only files, its firmware folders and the deploy
-# script (wiki Server-Infra §10 "App"). The containers start with the rest of the
-# stack (main.yml).
+# The app's server-only files and the deploy script (wiki Server-Infra §10
+# "App"). The containers start with the rest of the stack (main.yml).
 
 # On the first deploy, --check can't preview steps that write into files and
 # folders this role creates (they don't exist yet in check mode). Remember
@@ -33,20 +32,6 @@
     group: "65532"
     mode: "0700"
 
-# The firmware images, one folder per board (FIRMWARE_DIR/gateway and
-# FIRMWARE_DIR/autopilot). The app serves them over MQTT, read-only.
-- name: App firmware folders
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: directory
-    owner: "{{ admin_user }}"
-    group: "{{ admin_user }}"
-    mode: "0755"
-  loop:
-    - "{{ services_dir }}/app/firmware"
-    - "{{ services_dir }}/app/firmware/gateway"
-    - "{{ services_dir }}/app/firmware/autopilot"
-
 # The app keeps job paths in its database and no longer reads app/jobs.
 # Removes the folder and anything in it (it was empty or hand-placed files the
 # app ignores); a no-op once gone.
@@ -54,27 +39,6 @@
   ansible.builtin.file:
     path: "{{ services_dir }}/app/jobs"
     state: absent
-
-# The app is uid 65532 and is not in the admin group. The folders stay 0755
-# (other can traverse). An scp upload can be owner-only; make the files
-# world-readable.
-- name: Firmware images
-  ansible.builtin.find:
-    paths:
-      - "{{ services_dir }}/app/firmware"
-    file_type: file
-    recurse: true
-    follow: false
-  register: app_served_files
-  when: not ansible_check_mode or app_data_before.stat.exists
-
-- name: Firmware images readable by the app
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    mode: "0644"
-  loop: "{{ app_served_files.files | default([]) }}"
-  loop_control:
-    label: "{{ item.path | basename }}"
 
 # Created on the first run (image tag `production`, see the template); later runs
 # only keep the passwords in line. The NTRIP_* lines are set by hand and never
