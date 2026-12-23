@@ -38,6 +38,20 @@
   changed_when: false
   failed_when: smoke_app.stdout is not search('"status":"ok"')
 
+# The app takes firmware releases from GitHub. Its image has no shell, so Caddy asks:
+# it is on the same network, rmx_edge. The second address is any small release file.
+- name: The network of the app reaches GitHub
+  ansible.builtin.command: docker compose exec -T caddy wget -q -T 10 -O /dev/null {{ item }}
+  args: { chdir: "{{ services_dir }}" }
+  loop:
+    - https://api.github.com/repos/rmx-lt/rmx-mower-autopilot
+    - https://github.com/caddyserver/caddy/releases/download/v2.10.0/caddy_2.10.0_checksums.txt
+  register: smoke_github
+  until: smoke_github.rc == 0
+  retries: 6
+  delay: 5
+  changed_when: false
+
 - name: Names of the mowers resolve
   ansible.builtin.command: dig +short @{{ ansible_facts['default_ipv4']['address'] }} {{ item }}.direct.rmx.lt
   loop: "{{ direct_mowers }}"
