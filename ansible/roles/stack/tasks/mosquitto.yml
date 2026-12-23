@@ -45,29 +45,9 @@
     mode: "0644"
   notify: Reload mosquitto
 
-# Public device CA files (wiki Device-CA). No placeholders: the listener
-# exists only when both files are in the checkout. Creating or deleting 8884.conf restarts, because a reload
-# does not bind a new port.
-- name: Device CA certificate and CRL
-  ansible.builtin.stat:
-    path: "{{ services_dir }}/mosquitto/config/device-ca/{{ item }}"
-    checksum_algorithm: sha1
-  loop:
-    - root.pem
-    - crl.pem
-  register: device_ca_files
-
-- name: Device CA files are readable
-  ansible.builtin.file:
-    path: "{{ item.stat.path }}"
-    mode: "0644"
-  loop: "{{ device_ca_files.results }}"
-  when: item.stat.exists | default(false)
-  loop_control:
-    label: "{{ item.item }}"
-
-# Mosquitto reads one file with the CRL of this repo and the one of the app
-# (wiki Server-Infra §10). It must exist before the listener names it.
+# The app makes the CA for the certificates of the mowers. This script gives it
+# to Mosquitto and owns the listener 8884 (wiki Server-Infra §10): the app can
+# make its files after this play, so the port does not wait for the next deploy.
 - name: Device CRL script
   ansible.builtin.copy:
     src: "{{ services_dir }}/mosquitto/crl-sync/rmx-device-crl-sync.sh"
@@ -75,11 +55,11 @@
     dest: /usr/local/sbin/rmx-device-crl-sync
     mode: "0755"
 
-- name: Build the CRL for Mosquitto
+- name: CA and revocation list of the app for Mosquitto
   ansible.builtin.command: /usr/local/sbin/rmx-device-crl-sync
   register: device_crl
-  changed_when: device_crl.stdout is search('Installed new revocation list')
-  ignore_errors: true  # a bad list of the app: shows the error, the installed one stays
+  changed_when: device_crl.stdout is search('Installed new|Removed')
+  ignore_errors: true  # a bad file of the app: shows the error, the installed ones stay
 
 - name: Device CRL units
   ansible.builtin.copy:
@@ -90,7 +70,7 @@
   loop: [rmx-device-crl-sync.service, rmx-device-crl-sync.path, rmx-device-crl-sync.timer]
   register: device_crl_units
 
-- name: Device CRL is built after every change
+- name: Mosquitto follows every change of the app
   ansible.builtin.systemd_service:
     name: "{{ item }}"
     state: started
@@ -99,48 +79,6 @@
   loop: [rmx-device-crl-sync.path, rmx-device-crl-sync.timer]
   # In --check the units aren't written yet, so systemd can't find them (#43).
   when: not (ansible_check_mode and device_crl_units.changed)
-
-- name: Device certificate listener
-  ansible.builtin.copy:
-    dest: "{{ services_dir }}/mosquitto/config/device-listener/8884.conf"
-    # Same owner as the rest of the repo checkout: the "Repo files owned by
-    # the admin user" task chowns everything else, and root here made run 2 differ.
-    owner: "{{ admin_user }}"
-    group: "{{ admin_user }}"
-    mode: "0644"
-    content: |
-      # Written by Ansible when device-ca/root.pem and crl.pem both exist.
-      listener 8884
-      protocol mqtt
-      certfile /mosquitto/certs/fullchain.pem
-      keyfile /mosquitto/certs/privkey.pem
-      cafile /mosquitto/config/device-ca/root.pem
-      crlfile /mosquitto/certs/device-crl.pem
-      require_certificate true
-      use_identity_as_username true
-      use_username_as_clientid true
-      tls_version tlsv1.2
-  when: device_ca_files.results | selectattr('stat.exists') | list | length == 2
-  notify: Restart mosquitto
-
-- name: No device certificate listener without the CA files
-  ansible.builtin.file:
-    path: "{{ services_dir }}/mosquitto/config/device-listener/8884.conf"
-    state: absent
-  when: device_ca_files.results | selectattr('stat.exists') | list | length != 2
-  notify: Restart mosquitto
-
-- name: Device CA reload stamp
-  ansible.builtin.copy:
-    dest: "{{ services_dir }}/mosquitto/data/.device-ca.sha1"
-    content: |
-      {% for item in device_ca_files.results %}
-      {{ item.item }} {{ item.stat.checksum | default('absent') }}
-      {% endfor %}
-    owner: root
-    group: root
-    mode: "0644"
-  notify: Reload mosquitto
 
 # mosquitto_passwd salts every hash, so it can't be re-run on each play
 # without "changing" everything. A login is added when it is missing; to
