@@ -28,22 +28,22 @@
 
 # The broker reads this file from the config directory mount. A checksum stamp
 # (server only, not the file Mosquitto reads) is what tells the play the
-# content changed, so the reload handler runs. The stamp stays out of the
-# mounted auth/certs/store directories.
+# content changed. A restart, because a reload of Mosquitto 2.1 skips some
+# options. The stamp stays out of the mounted auth/certs/store directories.
 - name: Hash of mosquitto.conf
   ansible.builtin.stat:
     path: "{{ services_dir }}/mosquitto/config/mosquitto.conf"
     checksum_algorithm: sha1
   register: mosquitto_conf
 
-- name: Mosquitto config reload stamp
+- name: Mosquitto config stamp
   ansible.builtin.copy:
     dest: "{{ services_dir }}/mosquitto/data/.mosquitto.conf.sha1"
     content: "{{ mosquitto_conf.stat.checksum }}\n"
     owner: root
     group: root
     mode: "0644"
-  notify: Reload mosquitto
+  notify: Restart mosquitto
 
 # The app makes the CA for the certificates of the mowers. This script gives it
 # to Mosquitto and owns the listener 8884 (wiki Server-Infra §10): the app can
