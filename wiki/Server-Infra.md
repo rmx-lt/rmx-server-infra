@@ -288,7 +288,6 @@ services/
     ├── compose.yaml      # db (TimescaleDB) + app (GHCR image)
     ├── .env.example      # template for .env (server only: passwords, NTRIP settings, APP_TAG the deployed image)
     ├── deploy/           # deploy script, sudoers rule, authorized_keys template
-    ├── firmware/         # (server only, gitignored) gateway/ and autopilot/: signed images <version>.bin
     └── data/             # (server only, gitignored) database files, credentials.txt, device-ca/ (signing key)
 ```
 
@@ -330,14 +329,14 @@ Not public (reachable only by containers on `rmx_edge`): Mosquitto's plain MQTT 
 
 ### Firmware images (OTA)
 
-The app serves the autopilot's firmware images over MQTT (wiki [Server-App → Firmware over MQTT](Server-App#firmware-over-mqtt)). The gateway board gets no updates from the server: it is flashed over USB ([Mower-Protocol](Mower-Protocol) §6). There is no HTTPS download: Caddy's `/fw/` route and its basic-auth logins were removed on 2026-11-13 ([issue 79](https://github.com/rmx-lt/rmx-server-infra/issues/79)).
+The app keeps the signed firmware images of the autopilot in its database and sends them to the mowers over MQTT ([Server-App → Firmware versions](Server-App#firmware-versions)). A person uploads a version on the update page of the app. There is no firmware folder on the server and no HTTPS download. The gateway board gets no updates from the server: it is flashed over USB ([Mower-Protocol](Mower-Protocol) §6).
 
-- Firmware: `services/app/firmware/autopilot/<version>.bin` on the host. `app/firmware/` is mounted read-only into the app at `/firmware` (`FIRMWARE_DIR=/firmware` in `app/compose.yaml`). The folders are mode `0755`, owned by the admin user.
-- The folder `services/app/firmware/gateway/` holds old images that no device downloads. Its removal is [issue 125](https://github.com/rmx-lt/rmx-server-infra/issues/125).
-- Job paths are stored in the app's database, so there is no job directory. The play deletes a leftover `services/app/jobs/` on the server (issue 109).
-- Permissions: the image runs as uid 65532, which is not in the admin user's group. Ansible sets every file under `app/firmware/` to `0644`. An upload can land owner-only; the next play makes it readable.
-- Trust: the images are signed with a key that exists only on the PC, and the device refuses an image with any other signature, so a hacked server can't push its own firmware. The device only reaches the files over its certificate login.
-- Upload: scp as rmx into `services/app/firmware/autopilot/`.
+- Key: `FIRMWARE_KEY_SHA256` in `app/compose.yaml` is the SHA-256 of the public key that signs the firmware, 64 hex characters. It is not a secret. It is empty until [autopilot issue 98](https://github.com/rmx-lt/rmx-mower-autopilot/issues/98) makes the key. While it is empty, the app runs, but it refuses every upload with `409`.
+- To set or change the key, edit that line in a PR and deploy. The deploy recreates `app`. A value that is not 64 hex characters stops the app at its start.
+- Trust: the private key is never on the server. The app and the mower both refuse an image with another signature, so a hacked server cannot send its own firmware.
+- Backup: the images are in the database dump. The app keeps the newest 10 versions, plus those that are in use. Ten images of the largest size (4 MB) make the dump about 47 MB. Making it takes less than a minute (measured on 2026-12-23). The dump is written to `/var/tmp` on the disk, because `/run` is memory and has only 97 MB.
+- `services/app/firmware/` on the server is a leftover with old images of the gateway board. Nothing reads it, and the playbook does not touch it.
+- Job paths are in the database too. The playbook deletes a leftover `services/app/jobs/` on the server (issue 109).
 
 ### Mosquitto (MQTT)
 
@@ -545,7 +544,7 @@ Check the certificates from the PC: `curl.exe -vI https://rmx.lt` (Windows curl 
 | Container | Image | Networks | Memory | Notes |
 |---|---|---|---|---|
 | `db` | `timescale/timescaledb:2.30.2-pg17` | `rmx_backend` | `mem_limit 256m` (~60 MB used) | No ports. User and database `app`. Tuned small: `shared_buffers=32MB`, `work_mem=2MB`, `max_connections=20`, no parallel workers, `timescaledb.max_background_workers=3`, `timescaledb.telemetry_level=off`. Data in `app/data/db/` |
-| `app` | `ghcr.io/rmx-lt/rmx-server-app:${APP_TAG}` | `rmx_edge` + `rmx_backend` | `mem_limit 64m` | No ports; Caddy proxies to `app:8080`. Health check every 5 s (`/app/rmx-server healthcheck`, i.e. `GET /health`). A static Go binary on `distroless/static`, `GOMEMLIMIT=40MiB` inside the 64 MB limit. Environment: `DATABASE_URL`, `MQTT_HOST=mosquitto`, `MQTT_PORT=1883`, `MQTT_USERNAME=app`, `MQTT_PASSWORD`, `ALLOWED_ORIGINS=https://app.rmx.lt`, `LOG_LEVEL=info`, `FIRMWARE_DIR=/firmware`, `DIRECT_CERT_DIR=/direct-certs` (the [certificates of the mowers](#mower-names-and-certificates-directrmxlt), read-only), `DEVICE_CA_DIR=/device-ca` and `DEVICE_ROOT_CERT=/device-root/root.pem` (the [signing key](#device-certificates-signing-key-and-revocation-list)), and `NTRIP_HOST`, `NTRIP_PORT`, `NTRIP_MOUNTPOINT`, `NTRIP_USER`, `NTRIP_PASSWORD` (from `app/.env`, empty = no caster; see [NTRIP settings](#ntrip-settings)). `BIND_ADDR` and `STATIC_DIR` are set in the image; `MQTT_CLIENT_ID`, `MQTT_TOPIC_PREFIX` and `DB_MAX_CONNECTIONS` use the app's defaults |
+| `app` | `ghcr.io/rmx-lt/rmx-server-app:${APP_TAG}` | `rmx_edge` + `rmx_backend` | `mem_limit 64m` | No ports; Caddy proxies to `app:8080`. Health check every 5 s (`/app/rmx-server healthcheck`, i.e. `GET /health`). A static Go binary on `distroless/static`, `GOMEMLIMIT=40MiB` inside the 64 MB limit. Environment: `DATABASE_URL`, `MQTT_HOST=mosquitto`, `MQTT_PORT=1883`, `MQTT_USERNAME=app`, `MQTT_PASSWORD`, `ALLOWED_ORIGINS=https://app.rmx.lt`, `LOG_LEVEL=info`, `FIRMWARE_KEY_SHA256` (empty for now, see [Firmware images](#firmware-images-ota)), `DIRECT_CERT_DIR=/direct-certs` (the [certificates of the mowers](#mower-names-and-certificates-directrmxlt), read-only), `DEVICE_CA_DIR=/device-ca` and `DEVICE_ROOT_CERT=/device-root/root.pem` (the [signing key](#device-certificates-signing-key-and-revocation-list)), and `NTRIP_HOST`, `NTRIP_PORT`, `NTRIP_MOUNTPOINT`, `NTRIP_USER`, `NTRIP_PASSWORD` (from `app/.env`, empty = no caster; see [NTRIP settings](#ntrip-settings)). `BIND_ADDR` and `STATIC_DIR` are set in the image; `MQTT_CLIENT_ID`, `MQTT_TOPIC_PREFIX` and `DB_MAX_CONNECTIONS` use the app's defaults |
 
 > **The app and its database are always on.** Do not stop `app` or `db` unless the owner asks.
 
@@ -556,7 +555,6 @@ Check the certificates from the PC: `curl.exe -vI https://rmx.lt` (Windows curl 
 | `app/.env` | rmx, `0600` | `APP_DB_PASSWORD`, `APP_MQTT_PASSWORD`, the `NTRIP_*` settings (see [NTRIP settings](#ntrip-settings)) and `APP_TAG`, the deployed image (`production` on a fresh server, then `sha-…`; template: [`.env.example`](https://github.com/rmx-lt/rmx-server-infra/blob/development/services/app/.env.example)). **Only the deploy script changes `APP_TAG`**: a deploy is just "rewrite that line + recreate app". rmx owns the file because `docker compose` (run as rmx) must read it |
 | `app/data/credentials.txt` | root, `0600` | Plain-text copies: the app logins, DB password |
 | `app/data/device-ca/` | uid 65532, `0700` | The app's [signing key and revocation list](#device-certificates-signing-key-and-revocation-list) |
-| `app/firmware/` | rmx, `0755` | OTA images per board: `gateway/` and `autopilot/` (`*.bin`), see [Firmware images](#firmware-images-ota) |
 | `mosquitto/data/credentials.txt` | root, `0600` | Also holds `app` |
 
 ### NTRIP settings

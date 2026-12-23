@@ -29,7 +29,7 @@ desktop.ini
 # Docker services: secrets and runtime data stay on the server
 !.env.example
 services/*/data/
-# OTA firmware images (served over MQTT by the app)
+# Old firmware images on the server (the app keeps them in its database now)
 services/app/firmware/
 services/caddy/firmware/
 services/caddy/private/
