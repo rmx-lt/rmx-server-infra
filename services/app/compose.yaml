@@ -76,10 +76,9 @@ services:
       # CSRF check). Required since the app has its own login.
       ALLOWED_ORIGINS: https://app.rmx.lt
       LOG_LEVEL: info
-      # Signed firmware images (<version>.bin) per board, in /firmware/gateway
-      # and /firmware/autopilot, sent over MQTT. Unset would mean the app serves
-      # none.
-      FIRMWARE_DIR: /firmware
+      # The SHA-256 of the public key that signs the firmware: 64 hex characters,
+      # not a secret. Empty: the app runs, but refuses every firmware upload.
+      FIRMWARE_KEY_SHA256: ""
       # One folder per mower with fullchain.pem and privkey.pem, the certificate
       # of <mower>.direct.rmx.lt. The app gives it to the phone, which takes it
       # to the mower. Empty until the first certificate is there.
@@ -98,9 +97,6 @@ services:
       NTRIP_USER: ${NTRIP_USER:-}
       NTRIP_PASSWORD: ${NTRIP_PASSWORD:-}
     volumes:
-      # Relative to this file: services/app/firmware. Read-only. The app runs
-      # as uid 65532, so those files must be world-readable.
-      - ./firmware:/firmware:ro
       # Written by rmx-direct-cert, owned by uid 65532. The whole folder: a
       # renewal replaces the files.
       - ../dns/data/certs:/direct-certs:ro

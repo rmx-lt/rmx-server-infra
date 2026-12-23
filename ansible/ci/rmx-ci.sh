@@ -20,8 +20,10 @@ log() { echo "rmx-ci: $*" >&2; }
 die() { log "$*"; exit 1; }
 [[ $EUID -eq 0 ]] || die "run as root"
 
+# /run is memory: right for the vault password. A dump with firmware images is
+# too big for it (47 MB of 97 MB on the VPS), so backup and restore use the disk.
 mk_tmp() {
-	TMP=$(mktemp -d /run/rmx-ci.XXXXXX)
+	TMP=$(mktemp -d "${1:-/run}/rmx-ci.XXXXXX")
 	trap 'rm -rf "$TMP"' EXIT
 }
 
@@ -31,7 +33,7 @@ compose() { docker compose -f "$REPO/services/compose.yaml" "$@"; }
 running() { [[ -n $(compose ps -q --status running "$1" 2>/dev/null) ]]; }
 
 backup() {
-	mk_tmp
+	mk_tmp /var/tmp
 	if running db; then
 		compose exec -T db pg_dump -U "$DB_USER" -d "$DB_NAME" -Fc >"$TMP/app.dump"
 		log "database dumped ($(stat -c %s "$TMP/app.dump") bytes)"
@@ -49,10 +51,10 @@ backup() {
 restore() {
 	local file=${1:-}
 	[[ -f $file ]] || die "usage: rmx-ci restore BACKUP.tar.gz"
-	mk_tmp
+	mk_tmp /var/tmp
 	local rel=${REPO#/}
 	tar -xzf "$file" -C "$TMP" ./app.dump "$rel/services/mosquitto/data/store" \
-		"$rel/services/app/firmware" "$rel/services/app/data/device-ca" "$rel/services/app/.env" 2>/dev/null || true
+		"$rel/services/app/data/device-ca" "$rel/services/app/.env" 2>/dev/null || true
 
 	if [[ -f $TMP/app.dump ]]; then
 		running db || die "db is not running (start it: docker compose up -d db)"
@@ -70,15 +72,6 @@ restore() {
 		log "database restored"
 	else
 		log "no database dump in this backup"
-	fi
-
-	# OTA images the app serves over MQTT: owned by the admin user, read-only for the app.
-	local fw=$TMP/$rel/services/app/firmware
-	if [[ -d $fw ]]; then
-		mkdir -p "$REPO/services/app/firmware"
-		cp -a "$fw/." "$REPO/services/app/firmware/"
-		chown -R "$ADMIN:$ADMIN" "$REPO/services/app/firmware"
-		log "firmware images restored"
 	fi
 
 	# The signing key for mower certificates. A new server made its own key at its
