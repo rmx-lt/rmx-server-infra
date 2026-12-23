@@ -42,7 +42,7 @@ ct 'rm -f /etc/apt/apt.conf.d/docker-clean; apt-get update -qq; apt-cache policy
 ct 'd=/opt/rmx-vps/services/caddy/data/data/caddy/certificates/test/mqtt.rmx.lt && mkdir -p $d &&
 	openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=mqtt.rmx.lt -keyout $d/mqtt.rmx.lt.key -out $d/mqtt.rmx.lt.crt 2>/dev/null'
 
-# A test root instead of the real device CA, for the revocation lists below.
+# Test CAs, for the device certificates below.
 ct 'bash /opt/rmx-vps/ansible/test/device-crl-test.sh prepare && chown -R rmx:rmx /opt/rmx-vps/services/mosquitto/config'
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -126,8 +126,8 @@ ct 'docker stop pebble >/dev/null'
 if cert_run --renew-force; then fail "a renewal without an ACME server succeeded"; fi
 [[ $(pair) == "$renewed" ]] || fail "a failed renewal changed the installed certificate"
 
-echo "== revocation lists: the app writes one, the broker follows without a restart"
-ct 'bash /opt/rmx-vps/ansible/test/device-crl-test.sh check' || fail "revocation lists"
+echo "== device certificates: the app makes its CA and its lists, the broker follows"
+ct 'bash /opt/rmx-vps/ansible/test/device-crl-test.sh check' || fail "device certificates"
 signing_key() { ct 'sha256sum /opt/rmx-vps/services/app/data/device-ca/issuing.key.pem'; }
 key_before=$(signing_key)
 

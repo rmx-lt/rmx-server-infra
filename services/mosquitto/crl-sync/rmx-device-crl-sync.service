@@ -1,5 +1,5 @@
 [Unit]
-Description=Give Mosquitto the revocation lists of the mower certificates
+Description=Give Mosquitto the CA certificate and the revocation list of the app
 After=docker.service
 Wants=docker.service
 # Many lists in a short time must not end in a failed path unit.
