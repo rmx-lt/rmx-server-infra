@@ -1,1 +1,1 @@
-# Ansible writes 8884.conf here when device-ca/root.pem and crl.pem both exist.
+# rmx-device-crl-sync writes 8884.conf here when the CA of the app is installed.

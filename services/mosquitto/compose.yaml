@@ -11,8 +11,8 @@ services:
     mem_limit: 64m
     ports:
       - "8883:8883"
-      # Published even before the device CA exists: nothing listens behind it
-      # until Ansible writes config/device-listener/8884.conf. A changed port
+      # Published even before the app made its CA: nothing listens behind it until
+      # crl-sync writes config/device-listener/8884.conf. A changed port
       # list recreates the container (docker compose up -d), HUP does not.
       - "8884:8884"
     volumes:
@@ -26,7 +26,7 @@ services:
       #   data/auth/passwd  - logins (hashed), owner 1883, mode 0600
       #   data/auth/acl     - installed copy of config/acl, owner 1883, mode 0600
       #   data/certs/       - TLS cert + key, copied from Caddy by cert-sync,
-      #                       and device-crl.pem, written by crl-sync
+      #                       and device-ca.pem + device-crl.pem from crl-sync
       #   data/store/       - persistence (retained messages, sessions)
       - ./data/auth:/mosquitto/auth
       - ./data/certs:/mosquitto/certs:ro
